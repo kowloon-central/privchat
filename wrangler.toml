@@ -24,7 +24,7 @@ bindings = [
 
 [[migrations]]
 tag = "v1"
-new_classes = ["ChatRoom"]
+new_sqlite_classes = ["ChatRoom"]
 
 # Set via: wrangler secret put SESSION_SECRET
 # and wrangler secret put MEDIA_SIGNING_SECRET
