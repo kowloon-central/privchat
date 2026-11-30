@@ -10,7 +10,7 @@ binding = "ASSETS"
 [[d1_databases]]
 binding = "DB"
 database_name = "privchat"
-database_id = "local-dev-placeholder"
+database_id = "e727f5a1-15e7-4b66-855d-4c9332b08f1b"
 migrations_dir = "migrations"
 
 [[r2_buckets]]
