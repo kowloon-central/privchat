@@ -1,0 +1,23 @@
+{
+  "name": "privchat",
+  "version": "0.1.0",
+  "private": true,
+  "description": "WhatsApp-style 1:1 chat MVP on Cloudflare Workers + D1 + DO + R2",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "db:migrate:local": "wrangler d1 migrations apply privchat --local",
+    "db:migrate:remote": "wrangler d1 migrations apply privchat --remote",
+    "cf-typegen": "wrangler types"
+  },
+  "keywords": ["cloudflare", "workers", "d1", "durable-objects", "chat"],
+  "author": "Patrick Lau",
+  "license": "MIT",
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261129.1",
+    "typescript": "^5.9.3",
+    "wrangler": "^4.169.1"
+  }
+}

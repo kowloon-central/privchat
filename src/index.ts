@@ -1,0 +1,98 @@
+import { ChatRoom } from "./chat-room";
+import { handleAuthRoutes } from "./routes/auth";
+import { handleContactRoutes } from "./routes/contacts";
+import { handleConversationRoutes } from "./routes/conversations";
+import { handleMediaRoutes } from "./routes/media";
+import { handleMessageRoutes } from "./routes/messages";
+import { handleUserRoutes } from "./routes/users";
+import type { Env } from "./types";
+import { error, json } from "./utils";
+
+export { ChatRoom };
+
+function corsHeaders(request: Request): HeadersInit {
+  const origin = request.headers.get("Origin") || "*";
+  return {
+    "access-control-allow-origin": origin,
+    "access-control-allow-credentials": "true",
+    "access-control-allow-headers": "content-type, authorization",
+    "access-control-allow-methods": "GET, POST, PATCH, DELETE, OPTIONS",
+  };
+}
+
+function withCors(response: Response, request: Request): Response {
+  const headers = new Headers(response.headers);
+  for (const [k, v] of Object.entries(corsHeaders(request))) {
+    headers.set(k, v);
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+
+    if (request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: corsHeaders(request) });
+    }
+
+    // WebSocket upgrade → Durable Object
+    if (url.pathname === "/ws" || url.pathname.startsWith("/ws/")) {
+      const conversationId =
+        url.searchParams.get("conversationId") ||
+        url.pathname.replace(/^\/ws\/?/, "").split("/")[0];
+      if (!conversationId) {
+        return error("conversationId required");
+      }
+      const id = env.CHAT_ROOM.idFromName(conversationId);
+      const stub = env.CHAT_ROOM.get(id);
+      const doUrl = new URL("https://do/connect");
+      doUrl.searchParams.set("token", url.searchParams.get("token") || "");
+      doUrl.searchParams.set("conversationId", conversationId);
+      return stub.fetch(doUrl.toString(), request);
+    }
+
+    if (url.pathname.startsWith("/api/")) {
+      try {
+        const handlers = [
+          () => handleAuthRoutes(request, env, url.pathname),
+          () => handleUserRoutes(request, env, url.pathname, url),
+          () => handleContactRoutes(request, env, url.pathname),
+          () => handleConversationRoutes(request, env, url.pathname, url),
+          () => handleMessageRoutes(request, env, url.pathname, url),
+          () => handleMediaRoutes(request, env, url.pathname, url),
+        ];
+
+        for (const run of handlers) {
+          const res = await run();
+          if (res) return withCors(res, request);
+        }
+
+        if (url.pathname === "/api/health") {
+          return withCors(json({ ok: true, service: "privchat" }), request);
+        }
+
+        return withCors(error("not found", 404), request);
+      } catch (err) {
+        console.error(err);
+        return withCors(
+          json({ error: err instanceof Error ? err.message : "internal error" }, 500),
+          request,
+        );
+      }
+    }
+
+    // Static assets (Workers Assets)
+    if (env.ASSETS) {
+      return env.ASSETS.fetch(request);
+    }
+
+    return new Response("Privchat API. Open / for the app.", {
+      headers: { "content-type": "text/plain" },
+    });
+  },
+};

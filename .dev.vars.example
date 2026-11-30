@@ -1,0 +1,2 @@
+SESSION_SECRET=change-me-to-a-long-random-string
+MEDIA_SIGNING_SECRET=change-me-to-another-long-random-string

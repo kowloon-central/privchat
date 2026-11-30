@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Privchat</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div id="app" class="app">
+      <section id="auth" class="auth-screen">
+        <div class="auth-card">
+          <h1 class="brand">Privchat</h1>
+          <p>Private 1:1 chat on Cloudflare</p>
+          <div class="tabs">
+            <button type="button" id="tab-login" class="active">Login</button>
+            <button type="button" id="tab-register">Register</button>
+          </div>
+          <form id="auth-form">
+            <div class="field">
+              <label for="username">Username</label>
+              <input id="username" name="username" autocomplete="username" required />
+            </div>
+            <div class="field" id="email-field" hidden>
+              <label for="email">Email (optional)</label>
+              <input id="email" name="email" type="email" autocomplete="email" />
+            </div>
+            <div class="field">
+              <label for="password">Password</label>
+              <input
+                id="password"
+                name="password"
+                type="password"
+                autocomplete="current-password"
+                required
+                minlength="8"
+              />
+            </div>
+            <button class="primary" type="submit" id="auth-submit">Login</button>
+            <div class="auth-error" id="auth-error"></div>
+          </form>
+        </div>
+      </section>
+
+      <section id="shell" class="shell hidden">
+        <aside class="sidebar">
+          <div class="side-header">
+            <div>
+              <div class="brand" style="font-size: 1.1rem">Privchat</div>
+              <div class="who" id="me-name"></div>
+            </div>
+            <button class="icon-btn" id="logout-btn" title="Logout">⎋</button>
+          </div>
+          <div class="side-tools">
+            <input id="user-search" placeholder="Search users to add…" />
+            <div class="tool-row">
+              <button type="button" id="refresh-btn">Refresh</button>
+              <button type="button" id="show-contacts-btn">Contacts</button>
+            </div>
+          </div>
+          <div class="list" id="sidebar-list"></div>
+        </aside>
+
+        <main class="chat" id="chat">
+          <div class="chat-empty" id="chat-empty">Select a conversation</div>
+          <div id="chat-active" class="hidden" style="display: contents">
+            <header class="chat-header">
+              <button class="icon-btn" id="back-btn" title="Back">←</button>
+              <div class="avatar" id="peer-avatar">?</div>
+              <div>
+                <div class="title" id="peer-name">Chat</div>
+                <div class="status" id="peer-status"></div>
+              </div>
+              <div class="chat-actions">
+                <input id="in-chat-search" placeholder="Search in chat" />
+                <button class="small-btn" id="block-btn">Block</button>
+              </div>
+            </header>
+            <div class="messages" id="messages">
+              <button class="load-more hidden" id="load-more" type="button">Load earlier</button>
+            </div>
+            <div class="reply-bar hidden" id="reply-bar">
+              <span id="reply-preview"></span>
+              <button class="small-btn" id="cancel-reply" type="button">Cancel</button>
+            </div>
+            <form class="composer" id="composer">
+              <label class="icon-btn" title="Image" style="display: grid; place-items: center">
+                📎
+                <input type="file" id="file-input" accept="image/jpeg,image/png,image/webp,image/gif" hidden />
+              </label>
+              <textarea id="composer-input" rows="1" placeholder="Type a message"></textarea>
+              <button class="send" type="submit" title="Send">➤</button>
+            </form>
+          </div>
+        </main>
+      </section>
+    </div>
+    <div id="menu" class="menu hidden"></div>
+    <script src="/app.js" type="module"></script>
+  </body>
+</html>

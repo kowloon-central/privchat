@@ -1,0 +1,37 @@
+name = "privchat"
+main = "src/index.ts"
+compatibility_date = "2024-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "privchat"
+database_id = "local-dev-placeholder"
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "MEDIA"
+bucket_name = "privchat-media"
+
+[durable_objects]
+bindings = [
+  { name = "CHAT_ROOM", class_name = "ChatRoom" }
+]
+
+[[migrations]]
+tag = "v1"
+new_classes = ["ChatRoom"]
+
+# Set via: wrangler secret put SESSION_SECRET
+# and wrangler secret put MEDIA_SIGNING_SECRET
+# [vars]
+# SESSION_TTL_DAYS = "30"
+
+[vars]
+SESSION_TTL_DAYS = "30"
+MEDIA_URL_TTL_SECONDS = "300"
+MAX_IMAGE_BYTES = "5242880"
