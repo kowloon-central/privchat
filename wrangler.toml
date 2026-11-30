@@ -38,7 +38,7 @@ SESSION_TTL_DAYS = "30"
 MEDIA_URL_TTL_SECONDS = "300"
 MAX_IMAGE_BYTES = "5242880"
 # Comma-separated usernames for /api/admin/*
-ADMIN_USERNAMES = "patricklau,patrick,smoketest_admin"
+ADMIN_USERNAMES = "patricklau,patrick"
 CF_ACCOUNT_ID = "1d5e6aa7ecc25ad22fd59765edd0d9a5"
 CF_WORKER_NAME = "privchat"
 # Optional secret for bandwidth: wrangler secret put CF_API_TOKEN
