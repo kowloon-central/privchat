@@ -1,4 +1,5 @@
 import { createSession, hashPassword, publicUser, requireAuth, verifyPassword } from "../auth";
+import { isAdminUsername } from "./admin";
 import type { Env, UserRow } from "../types";
 import { clearSessionCookie, error, id, json, now, readJson, sessionCookie } from "../utils";
 
@@ -113,6 +114,7 @@ export async function handleAuthRoutes(
       .all();
     return json({
       user: auth.user,
+      isAdmin: isAdminUsername(env, auth.user.username),
       sessions: (sessions.results || []).map((s) => ({
         id: (s as { id: string }).id,
         deviceName: (s as { device_name: string | null }).device_name,

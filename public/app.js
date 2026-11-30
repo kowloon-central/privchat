@@ -1,6 +1,7 @@
 const state = {
   token: localStorage.getItem("privchat_token") || "",
   user: null,
+  isAdmin: false,
   conversations: [],
   contacts: [],
   incoming: [],
@@ -40,6 +41,15 @@ function showApp() {
   $("auth").classList.add("hidden");
   $("shell").classList.remove("hidden");
   $("me-name").textContent = state.user?.username || "";
+  $("admin-btn").classList.toggle("hidden", !state.isAdmin);
+}
+
+function formatBytes(n) {
+  const v = Number(n) || 0;
+  if (v < 1024) return `${v} B`;
+  if (v < 1024 * 1024) return `${(v / 1024).toFixed(1)} KB`;
+  if (v < 1024 * 1024 * 1024) return `${(v / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(v / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
 function initials(name) {
@@ -74,10 +84,12 @@ async function bootstrap() {
   try {
     const me = await api("/api/auth/me");
     state.user = me.user;
+    state.isAdmin = !!me.isAdmin;
     showApp();
     await refreshSidebar();
   } catch {
     state.token = "";
+    state.isAdmin = false;
     localStorage.removeItem("privchat_token");
     showAuth();
   }
@@ -480,6 +492,12 @@ $("auth-form").addEventListener("submit", async (e) => {
     state.token = data.token;
     state.user = data.user;
     localStorage.setItem("privchat_token", data.token);
+    try {
+      const me = await api("/api/auth/me");
+      state.isAdmin = !!me.isAdmin;
+    } catch {
+      state.isAdmin = false;
+    }
     showApp();
     await refreshSidebar();
   } catch (err) {
@@ -494,6 +512,7 @@ $("logout-btn").addEventListener("click", async () => {
     /* ignore */
   }
   state.token = "";
+  state.isAdmin = false;
   localStorage.removeItem("privchat_token");
   state.ws?.close();
   showAuth();
@@ -512,15 +531,63 @@ function closeAccountModal() {
   $("account-modal").classList.add("hidden");
 }
 
+function closeAdminModal() {
+  $("admin-modal").classList.add("hidden");
+}
+
+async function openAdminModal() {
+  $("admin-modal").classList.remove("hidden");
+  const el = $("admin-stats");
+  el.textContent = "Loading…";
+  try {
+    const s = await api("/api/admin/stats");
+    const d1Pct = Math.min(100, Number(s.d1?.percentUsed || 0));
+    const bw = s.bandwidth || {};
+    const bwHtml = bw.available
+      ? `<div class="value">${formatBytes(bw.responseBodyBytes)}</div>
+         <div class="sub">${bw.requests?.toLocaleString?.() ?? bw.requests} requests · ${bw.subrequests?.toLocaleString?.() ?? bw.subrequests} subrequests · last ${bw.days}d<br>${bw.note || ""}</div>`
+      : `<div class="value">Unavailable</div>
+         <div class="sub">${bw.note || bw.reason || "Bandwidth metrics need CF_API_TOKEN"}</div>`;
+    el.innerHTML = `
+      <div class="admin-stat">
+        <div class="label">Users</div>
+        <div class="value">${s.users?.count ?? "—"}</div>
+      </div>
+      <div class="admin-stat">
+        <div class="label">D1 / SQLite capacity</div>
+        <div class="value">${formatBytes(s.d1?.bytesUsed)} / ${formatBytes(s.d1?.capacityBytes)}</div>
+        <div class="admin-bar"><span style="width:${d1Pct.toFixed(2)}%"></span></div>
+        <div class="sub">${d1Pct.toFixed(3)}% · ${s.d1?.capacityLabel || ""}</div>
+      </div>
+      <div class="admin-stat">
+        <div class="label">Bandwidth (response body)</div>
+        ${bwHtml}
+      </div>
+      <div class="admin-stat">
+        <div class="label">Media stored (R2 via D1)</div>
+        <div class="value">${formatBytes(s.media?.bytesStored)}</div>
+        <div class="sub">${s.media?.objectCount ?? 0} objects · ${s.media?.note || ""}</div>
+      </div>`;
+  } catch (err) {
+    el.textContent = err.message;
+  }
+}
+
+$("admin-btn").addEventListener("click", openAdminModal);
+$("admin-close").addEventListener("click", closeAdminModal);
+$("admin-modal").addEventListener("click", (e) => {
+  if (e.target === $("admin-modal")) closeAdminModal();
+});
+
 $("account-btn").addEventListener("click", openAccountModal);
 $("account-close").addEventListener("click", closeAccountModal);
 $("account-modal").addEventListener("click", (e) => {
   if (e.target === $("account-modal")) closeAccountModal();
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !$("account-modal").classList.contains("hidden")) {
-    closeAccountModal();
-  }
+  if (e.key !== "Escape") return;
+  if (!$("account-modal").classList.contains("hidden")) closeAccountModal();
+  if (!$("admin-modal").classList.contains("hidden")) closeAdminModal();
 });
 
 $("password-form").addEventListener("submit", async (e) => {

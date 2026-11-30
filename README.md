@@ -109,6 +109,7 @@ After deploy, set secrets if you have not already, and confirm the Worker URL se
 | POST | `/api/auth/logout` | |
 | GET | `/api/auth/me` | user + sessions |
 | POST | `/api/auth/password` | `{ currentPassword, newPassword }` (auth) |
+| GET | `/api/admin/stats` | admin only (`ADMIN_USERNAMES`); users, D1 size, bandwidth |
 | GET | `/api/users/search?q=` | |
 | GET/POST | `/api/contacts`, `/request`, `/accept`, `/block`, `/unblock` | |
 | GET/POST | `/api/conversations` | list / open 1:1 |

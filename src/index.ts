@@ -1,4 +1,5 @@
 import { ChatRoom } from "./chat-room";
+import { handleAdminRoutes } from "./routes/admin";
 import { handleAuthRoutes } from "./routes/auth";
 import { handleContactRoutes } from "./routes/contacts";
 import { handleConversationRoutes } from "./routes/conversations";
@@ -60,6 +61,7 @@ export default {
       try {
         const handlers = [
           () => handleAuthRoutes(request, env, url.pathname),
+          () => handleAdminRoutes(request, env, url.pathname),
           () => handleUserRoutes(request, env, url.pathname, url),
           () => handleContactRoutes(request, env, url.pathname),
           () => handleConversationRoutes(request, env, url.pathname, url),

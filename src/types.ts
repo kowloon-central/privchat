@@ -8,6 +8,14 @@ export interface Env {
   SESSION_TTL_DAYS: string;
   MEDIA_URL_TTL_SECONDS: string;
   MAX_IMAGE_BYTES: string;
+  /** Comma-separated usernames allowed to use /api/admin/* */
+  ADMIN_USERNAMES: string;
+  /** Optional: Cloudflare API token with Account Analytics Read (for bandwidth). */
+  CF_API_TOKEN?: string;
+  /** Cloudflare account id for GraphQL analytics. */
+  CF_ACCOUNT_ID?: string;
+  /** Worker script name for analytics filter (default privchat). */
+  CF_WORKER_NAME?: string;
 }
 
 export type ContactStatus = "pending" | "accepted" | "blocked";

@@ -570,3 +570,52 @@ button {
   opacity: 0.6;
   cursor: wait;
 }
+
+.modal-card-wide {
+  width: min(480px, 100%);
+}
+
+.admin-stats {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.admin-stat {
+  background: var(--panel-2);
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+
+.admin-stat .label {
+  color: var(--muted);
+  font-size: 0.8rem;
+  margin-bottom: 4px;
+}
+
+.admin-stat .value {
+  font-size: 1.15rem;
+  font-weight: 650;
+}
+
+.admin-stat .sub {
+  color: var(--muted);
+  font-size: 0.8rem;
+  margin-top: 4px;
+  line-height: 1.35;
+}
+
+.admin-bar {
+  margin-top: 8px;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.admin-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: 999px;
+}

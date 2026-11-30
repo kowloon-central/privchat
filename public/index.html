@@ -51,6 +51,7 @@
               <div class="who" id="me-name"></div>
             </div>
             <div class="side-header-actions">
+              <button class="icon-btn hidden" id="admin-btn" title="Admin">▣</button>
               <button class="icon-btn" id="account-btn" title="Account">⚙</button>
               <button class="icon-btn" id="logout-btn" title="Logout">⎋</button>
             </div>
@@ -101,6 +102,17 @@
       </section>
     </div>
     <div id="menu" class="menu hidden"></div>
+
+    <div id="admin-modal" class="modal hidden" role="dialog" aria-labelledby="admin-title" aria-modal="true">
+      <div class="modal-card modal-card-wide">
+        <div class="modal-header">
+          <h2 id="admin-title">Admin</h2>
+          <button class="icon-btn" id="admin-close" type="button" title="Close">✕</button>
+        </div>
+        <p class="modal-lead">Usage for this Privchat Worker</p>
+        <div id="admin-stats" class="admin-stats">Loading…</div>
+      </div>
+    </div>
 
     <div id="account-modal" class="modal hidden" role="dialog" aria-labelledby="account-title" aria-modal="true">
       <div class="modal-card">
