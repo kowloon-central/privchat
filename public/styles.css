@@ -186,6 +186,12 @@ button {
   font-weight: 600;
 }
 
+.side-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
 .icon-btn {
   width: 36px;
   height: 36px;
@@ -496,4 +502,62 @@ button {
   background: var(--panel-2);
   color: var(--muted);
   font-size: 0.8rem;
+}
+
+/* Account modal */
+.modal {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.modal-card {
+  width: min(400px, 100%);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 20px 20px 18px;
+  box-shadow: 0 16px 40px var(--shadow);
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+
+.modal-header h2 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+.modal-lead {
+  margin: 0 0 16px;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.form-status {
+  min-height: 1.2em;
+  font-size: 0.9rem;
+  margin-top: 10px;
+}
+
+.form-status.ok {
+  color: var(--accent);
+}
+
+.form-status.err {
+  color: var(--danger);
+}
+
+.primary:disabled {
+  opacity: 0.6;
+  cursor: wait;
 }

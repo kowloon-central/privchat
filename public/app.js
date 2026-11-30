@@ -499,6 +499,60 @@ $("logout-btn").addEventListener("click", async () => {
   showAuth();
 });
 
+function openAccountModal() {
+  $("password-form").reset();
+  const status = $("password-status");
+  status.textContent = "";
+  status.classList.remove("ok", "err");
+  $("account-modal").classList.remove("hidden");
+  $("pw-current").focus();
+}
+
+function closeAccountModal() {
+  $("account-modal").classList.add("hidden");
+}
+
+$("account-btn").addEventListener("click", openAccountModal);
+$("account-close").addEventListener("click", closeAccountModal);
+$("account-modal").addEventListener("click", (e) => {
+  if (e.target === $("account-modal")) closeAccountModal();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !$("account-modal").classList.contains("hidden")) {
+    closeAccountModal();
+  }
+});
+
+$("password-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const status = $("password-status");
+  status.textContent = "";
+  status.classList.remove("ok", "err");
+  const currentPassword = $("pw-current").value;
+  const newPassword = $("pw-new").value;
+  const confirmPassword = $("pw-confirm").value;
+  if (newPassword !== confirmPassword) {
+    status.textContent = "New passwords do not match";
+    status.classList.add("err");
+    return;
+  }
+  $("password-submit").disabled = true;
+  try {
+    await api("/api/auth/password", {
+      method: "POST",
+      body: { currentPassword, newPassword },
+    });
+    $("password-form").reset();
+    status.textContent = "Password updated";
+    status.classList.add("ok");
+  } catch (err) {
+    status.textContent = err.message;
+    status.classList.add("err");
+  } finally {
+    $("password-submit").disabled = false;
+  }
+});
+
 $("refresh-btn").addEventListener("click", () => {
   state.mode = "chats";
   refreshSidebar();

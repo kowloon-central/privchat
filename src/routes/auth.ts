@@ -124,5 +124,40 @@ export async function handleAuthRoutes(
     });
   }
 
+  if (path === "/api/auth/password" && request.method === "POST") {
+    const auth = await requireAuth(request, env);
+    if (auth instanceof Response) return auth;
+
+    const body = await readJson<{
+      currentPassword?: string;
+      newPassword?: string;
+    }>(request);
+    if (!body?.currentPassword || !body?.newPassword) {
+      return error("currentPassword and newPassword required");
+    }
+    if (body.newPassword.length < 8) {
+      return error("password must be at least 8 characters");
+    }
+    if (body.newPassword === body.currentPassword) {
+      return error("new password must be different");
+    }
+
+    const user = await env.DB.prepare(`SELECT * FROM users WHERE id = ?`)
+      .bind(auth.user.id)
+      .first<UserRow>();
+    if (!user) return error("Unauthorized", 401);
+
+    if (!(await verifyPassword(body.currentPassword, user.password_salt, user.password_hash))) {
+      return error("current password is incorrect", 401);
+    }
+
+    const { hash, salt } = await hashPassword(body.newPassword);
+    await env.DB.prepare(`UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?`)
+      .bind(hash, salt, user.id)
+      .run();
+
+    return json({ ok: true });
+  }
+
   return null;
 }

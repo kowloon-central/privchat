@@ -49,7 +49,10 @@
               <div class="brand" style="font-size: 1.1rem">Privchat</div>
               <div class="who" id="me-name"></div>
             </div>
-            <button class="icon-btn" id="logout-btn" title="Logout">⎋</button>
+            <div class="side-header-actions">
+              <button class="icon-btn" id="account-btn" title="Account">⚙</button>
+              <button class="icon-btn" id="logout-btn" title="Logout">⎋</button>
+            </div>
           </div>
           <div class="side-tools">
             <input id="user-search" placeholder="Search users to add…" />
@@ -96,6 +99,53 @@
       </section>
     </div>
     <div id="menu" class="menu hidden"></div>
+
+    <div id="account-modal" class="modal hidden" role="dialog" aria-labelledby="account-title" aria-modal="true">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 id="account-title">Account</h2>
+          <button class="icon-btn" id="account-close" type="button" title="Close">✕</button>
+        </div>
+        <p class="modal-lead">Change your password. Other devices stay signed in.</p>
+        <form id="password-form">
+          <div class="field">
+            <label for="pw-current">Current password</label>
+            <input
+              id="pw-current"
+              name="currentPassword"
+              type="password"
+              autocomplete="current-password"
+              required
+            />
+          </div>
+          <div class="field">
+            <label for="pw-new">New password</label>
+            <input
+              id="pw-new"
+              name="newPassword"
+              type="password"
+              autocomplete="new-password"
+              required
+              minlength="8"
+            />
+          </div>
+          <div class="field">
+            <label for="pw-confirm">Confirm new password</label>
+            <input
+              id="pw-confirm"
+              name="confirmPassword"
+              type="password"
+              autocomplete="new-password"
+              required
+              minlength="8"
+            />
+          </div>
+          <button class="primary" type="submit" id="password-submit">Update password</button>
+          <div class="form-status" id="password-status"></div>
+        </form>
+      </div>
+    </div>
+
     <script src="/app.js" type="module"></script>
   </body>
 </html>
