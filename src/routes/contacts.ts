@@ -1,7 +1,7 @@
 import { requireAuth } from "../auth";
 import { getOrCreateConversation, isBlocked } from "../db";
 import type { Env } from "../types";
-import { error, id, json, now, readJson } from "../utils";
+import { avatarUrlFor, error, id, json, now, readJson } from "../utils";
 
 export async function handleContactRoutes(
   request: Request,
@@ -13,7 +13,7 @@ export async function handleContactRoutes(
     if (auth instanceof Response) return auth;
 
     const outgoing = await env.DB.prepare(
-      `SELECT c.id, c.status, c.created_at, c.updated_at, u.id AS uid, u.username
+      `SELECT c.id, c.status, c.created_at, c.updated_at, u.id AS uid, u.username, u.avatar_key, u.avatar_updated_at
        FROM contacts c
        JOIN users u ON u.id = c.contact_user_id
        WHERE c.user_id = ?
@@ -23,7 +23,7 @@ export async function handleContactRoutes(
       .all();
 
     const incoming = await env.DB.prepare(
-      `SELECT c.id, c.status, c.created_at, c.updated_at, u.id AS uid, u.username
+      `SELECT c.id, c.status, c.created_at, c.updated_at, u.id AS uid, u.username, u.avatar_key, u.avatar_updated_at
        FROM contacts c
        JOIN users u ON u.id = c.user_id
        WHERE c.contact_user_id = ? AND c.status = 'pending'
@@ -32,29 +32,26 @@ export async function handleContactRoutes(
       .bind(auth.user.id)
       .all();
 
+    const toDto = async (r: Record<string, unknown>, direction: "outgoing" | "incoming") => ({
+      id: r.id as string,
+      status: r.status as string,
+      user: {
+        id: r.uid as string,
+        username: r.username as string,
+        avatarUrl: await avatarUrlFor(env, {
+          id: r.uid as string,
+          avatar_key: r.avatar_key as string | null,
+          avatar_updated_at: r.avatar_updated_at as number | null,
+        }),
+      },
+      createdAt: r.created_at as number,
+      updatedAt: r.updated_at as number,
+      direction,
+    });
+
     return json({
-      contacts: (outgoing.results || []).map((r) => ({
-        id: (r as { id: string }).id,
-        status: (r as { status: string }).status,
-        user: {
-          id: (r as { uid: string }).uid,
-          username: (r as { username: string }).username,
-        },
-        createdAt: (r as { created_at: number }).created_at,
-        updatedAt: (r as { updated_at: number }).updated_at,
-        direction: "outgoing",
-      })),
-      incoming: (incoming.results || []).map((r) => ({
-        id: (r as { id: string }).id,
-        status: (r as { status: string }).status,
-        user: {
-          id: (r as { uid: string }).uid,
-          username: (r as { username: string }).username,
-        },
-        createdAt: (r as { created_at: number }).created_at,
-        updatedAt: (r as { updated_at: number }).updated_at,
-        direction: "incoming",
-      })),
+      contacts: await Promise.all((outgoing.results || []).map((r) => toDto(r, "outgoing"))),
+      incoming: await Promise.all((incoming.results || []).map((r) => toDto(r, "incoming"))),
     });
   }
 

@@ -7,7 +7,38 @@ import {
   otherUserId,
 } from "../db";
 import type { Env } from "../types";
-import { error, json, readJson } from "../utils";
+import { avatarUrlFor, error, json, now, readJson } from "../utils";
+
+async function unreadByConversation(env: Env, userId: string): Promise<Map<string, number>> {
+  const rows = await env.DB.prepare(
+    `SELECT m.conversation_id AS cid, COUNT(*) AS n
+     FROM messages m
+     JOIN conversations c ON c.id = m.conversation_id
+     WHERE (c.user_a_id = ?1 OR c.user_b_id = ?1)
+       AND m.sender_id != ?1
+       AND m.deleted_for_everyone = 0
+       AND NOT EXISTS (
+         SELECT 1 FROM message_hides h WHERE h.message_id = m.id AND h.user_id = ?1
+       )
+       AND NOT EXISTS (
+         SELECT 1 FROM message_receipts r
+         WHERE r.message_id = m.id AND r.user_id = ?1 AND r.status = 'read'
+       )
+     GROUP BY m.conversation_id`,
+  )
+    .bind(userId)
+    .all<{ cid: string; n: number }>();
+  return new Map((rows.results || []).map((r) => [r.cid, r.n]));
+}
+
+async function broadcastToRoom(env: Env, conversationId: string, payload: unknown): Promise<void> {
+  const stub = env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(conversationId));
+  await stub.fetch("https://do/broadcast", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
 
 export async function handleConversationRoutes(
   request: Request,
@@ -40,12 +71,27 @@ export async function handleConversationRoutes(
         last_message_id: string | null;
       }>();
 
+    const unread = await unreadByConversation(env, auth.user.id);
     const conversations = [];
     for (const row of rows.results || []) {
       const peerId = otherUserId(row, auth.user.id);
-      const peer = await env.DB.prepare(`SELECT id, username FROM users WHERE id = ?`)
+      const peerRow = await env.DB.prepare(
+        `SELECT id, username, avatar_key, avatar_updated_at FROM users WHERE id = ?`,
+      )
         .bind(peerId)
-        .first<{ id: string; username: string }>();
+        .first<{
+          id: string;
+          username: string;
+          avatar_key: string | null;
+          avatar_updated_at: number | null;
+        }>();
+      const peer = peerRow
+        ? {
+            id: peerRow.id,
+            username: peerRow.username,
+            avatarUrl: await avatarUrlFor(env, peerRow),
+          }
+        : null;
       const lastMessage = row.last_message_id
         ? await loadMessageDTO(env, row.last_message_id, auth.user.id, url.origin)
         : null;
@@ -54,6 +100,7 @@ export async function handleConversationRoutes(
         peer,
         createdAt: row.created_at,
         lastMessage,
+        unreadCount: unread.get(row.id) || 0,
       });
     }
 
@@ -64,6 +111,60 @@ export async function handleConversationRoutes(
     });
 
     return json({ conversations });
+  }
+
+  if (path === "/api/unread" && request.method === "GET") {
+    const auth = await requireAuth(request, env);
+    if (auth instanceof Response) return auth;
+    const unread = await unreadByConversation(env, auth.user.id);
+    let total = 0;
+    for (const n of unread.values()) total += n;
+    return json({ total, conversations: Object.fromEntries(unread) });
+  }
+
+  const readMatch = path.match(/^\/api\/conversations\/([^/]+)\/read$/);
+  if (readMatch && request.method === "POST") {
+    const auth = await requireAuth(request, env);
+    if (auth instanceof Response) return auth;
+    const conversationId = readMatch[1];
+    const conv = await getConversationForUser(env, conversationId, auth.user.id);
+    if (!conv) return error("conversation not found", 404);
+
+    const pending = await env.DB.prepare(
+      `SELECT m.id FROM messages m
+       WHERE m.conversation_id = ? AND m.sender_id != ?
+         AND NOT EXISTS (
+           SELECT 1 FROM message_receipts r
+           WHERE r.message_id = m.id AND r.user_id = ? AND r.status = 'read'
+         )
+       ORDER BY m.created_at DESC LIMIT 200`,
+    )
+      .bind(conversationId, auth.user.id, auth.user.id)
+      .all<{ id: string }>();
+
+    const t = now();
+    const ids = (pending.results || []).map((r) => r.id);
+    for (let i = 0; i < ids.length; i += 50) {
+      await env.DB.batch(
+        ids.slice(i, i + 50).map((mid) =>
+          env.DB.prepare(
+            `INSERT INTO message_receipts (message_id, user_id, status, updated_at)
+             VALUES (?, ?, 'read', ?)
+             ON CONFLICT(message_id, user_id) DO UPDATE SET status = 'read', updated_at = excluded.updated_at`,
+          ).bind(mid, auth.user.id, t),
+        ),
+      );
+    }
+    for (const mid of ids.slice(0, 50)) {
+      await broadcastToRoom(env, conversationId, {
+        type: "receipt",
+        messageId: mid,
+        userId: auth.user.id,
+        status: "read",
+        updatedAt: t,
+      });
+    }
+    return json({ ok: true, marked: ids.length });
   }
 
   if (path === "/api/conversations" && request.method === "POST") {

@@ -14,7 +14,13 @@ const state = {
   ws: null,
   typingTimer: null,
   mode: "chats", // chats | contacts | search
+  unreadTotal: 0,
+  unreadByConv: {},
+  unreadTimer: null,
 };
+
+const BASE_TITLE = "Privchat";
+const UNREAD_POLL_MS = 20000;
 
 const $ = (id) => document.getElementById(id);
 
@@ -41,6 +47,8 @@ function showApp() {
   $("auth").classList.add("hidden");
   $("shell").classList.remove("hidden");
   $("me-name").textContent = state.user?.username || "";
+  setAvatar($("me-avatar"), state.user);
+  startUnreadPolling();
   $("admin-btn").classList.toggle("hidden", !state.isAdmin);
 }
 
@@ -54,6 +62,128 @@ function formatBytes(n) {
 
 function initials(name) {
   return (name || "?").slice(0, 2);
+}
+
+function avatarInner(user) {
+  const url = user?.avatarUrl;
+  const img = url
+    ? `<img src="${escapeHtml(url)}" alt="" onerror="this.remove()" />`
+    : "";
+  return `${escapeHtml(initials(user?.username))}${img}`;
+}
+
+function avatarHtml(user, extraClass = "") {
+  return `<div class="avatar ${extraClass}">${avatarInner(user)}</div>`;
+}
+
+function setAvatar(el, user) {
+  el.innerHTML = avatarInner(user);
+}
+
+function isViewing() {
+  return !document.hidden;
+}
+
+// Favicon / title unread indicator
+const faviconLink = document.querySelector('link[rel="icon"]');
+const FAVICON_DEFAULT_HREF = faviconLink?.getAttribute("href") || "/favicon.svg";
+const FAVICON_DEFAULT_TYPE = faviconLink?.getAttribute("type") || "image/svg+xml";
+let faviconBase = null;
+let faviconBaseLoading = null;
+
+function loadFaviconBase() {
+  if (faviconBase) return Promise.resolve(faviconBase);
+  if (!faviconBaseLoading) {
+    faviconBaseLoading = new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        faviconBase = img;
+        resolve(img);
+      };
+      img.onerror = () => resolve(null);
+      img.src = FAVICON_DEFAULT_HREF;
+    });
+  }
+  return faviconBaseLoading;
+}
+
+async function renderFavicon(unread) {
+  if (!faviconLink) return;
+  if (unread <= 0) {
+    faviconLink.setAttribute("type", FAVICON_DEFAULT_TYPE);
+    faviconLink.setAttribute("href", FAVICON_DEFAULT_HREF);
+    return;
+  }
+  const base = await loadFaviconBase();
+  if (state.unreadTotal <= 0) return;
+  const size = 64;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  if (base) ctx.drawImage(base, 0, 0, size, size);
+  ctx.beginPath();
+  ctx.arc(size - 18, 18, 17, 0, Math.PI * 2);
+  ctx.fillStyle = "#ef4444";
+  ctx.fill();
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = "#ffffff";
+  ctx.stroke();
+  faviconLink.setAttribute("type", "image/png");
+  faviconLink.setAttribute("href", canvas.toDataURL("image/png"));
+}
+
+function applyUnread(total, byConv) {
+  state.unreadTotal = total;
+  state.unreadByConv = byConv;
+  document.title = total > 0 ? `(${total > 99 ? "99+" : total}) ${BASE_TITLE}` : BASE_TITLE;
+  renderFavicon(total);
+}
+
+function applyUnreadFromConversations() {
+  const byConv = {};
+  let total = 0;
+  for (const c of state.conversations) {
+    const n = c.unreadCount || 0;
+    if (n > 0) byConv[c.id] = n;
+    total += n;
+  }
+  applyUnread(total, byConv);
+}
+
+async function pollUnread() {
+  if (!state.token || !state.user) return;
+  try {
+    const data = await api("/api/unread");
+    const changed =
+      data.total !== state.unreadTotal ||
+      JSON.stringify(data.conversations) !== JSON.stringify(state.unreadByConv);
+    applyUnread(data.total, data.conversations || {});
+    if (changed && state.mode === "chats") refreshSidebar().catch(() => {});
+  } catch {
+    /* ignore */
+  }
+}
+
+function startUnreadPolling() {
+  clearInterval(state.unreadTimer);
+  state.unreadTimer = setInterval(pollUnread, UNREAD_POLL_MS);
+}
+
+function stopUnreadPolling() {
+  clearInterval(state.unreadTimer);
+  state.unreadTimer = null;
+  applyUnread(0, {});
+}
+
+async function markActiveConversationRead() {
+  if (!state.activeConversationId || !isViewing()) return;
+  try {
+    await api(`/api/conversations/${state.activeConversationId}/read`, { method: "POST" });
+  } catch {
+    /* ignore */
+  }
+  await refreshSidebar().catch(() => {});
 }
 
 function fmtTime(ts) {
@@ -103,6 +233,12 @@ async function refreshSidebar() {
   state.conversations = conv.conversations || [];
   state.contacts = contacts.contacts || [];
   state.incoming = contacts.incoming || [];
+  const active = state.activeConversationId;
+  if (active && isViewing()) {
+    const c = state.conversations.find((x) => x.id === active);
+    if (c) c.unreadCount = 0;
+  }
+  applyUnreadFromConversations();
   renderSidebar();
 }
 
@@ -116,7 +252,7 @@ function renderSidebar() {
       const el = document.createElement("div");
       el.className = "list-item";
       el.innerHTML = `
-        <div class="avatar">${initials(u.username)}</div>
+        ${avatarHtml(u)}
         <div class="meta">
           <div class="name">${escapeHtml(u.username)}</div>
           <div class="preview">${u.relation || "not contacted"}</div>
@@ -141,7 +277,7 @@ function renderSidebar() {
         const el = document.createElement("div");
         el.className = "list-item";
         el.innerHTML = `
-          <div class="avatar">${initials(c.user.username)}</div>
+          ${avatarHtml(c.user)}
           <div class="meta">
             <div class="name">${escapeHtml(c.user.username)}</div>
             <div class="preview">wants to connect</div>
@@ -164,7 +300,7 @@ function renderSidebar() {
       const el = document.createElement("div");
       el.className = "list-item";
       el.innerHTML = `
-        <div class="avatar">${initials(c.user.username)}</div>
+        ${avatarHtml(c.user)}
         <div class="meta">
           <div class="name">${escapeHtml(c.user.username)}</div>
           <div class="preview">${c.status}</div>
@@ -187,17 +323,21 @@ function renderSidebar() {
   list.insertAdjacentHTML("beforeend", `<div class="section-title">Chats</div>`);
   for (const c of state.conversations) {
     const el = document.createElement("div");
+    const unread = c.unreadCount || 0;
     el.className =
-      "list-item" + (c.id === state.activeConversationId ? " active" : "");
+      "list-item" +
+      (c.id === state.activeConversationId ? " active" : "") +
+      (unread > 0 ? " unread" : "");
     const preview = c.lastMessage?.deletedForEveryone
       ? "Message deleted"
       : c.lastMessage?.body || (c.lastMessage?.media?.length ? "📷 Photo" : "No messages yet");
     el.innerHTML = `
-      <div class="avatar">${initials(c.peer?.username)}</div>
+      ${avatarHtml(c.peer)}
       <div class="meta">
         <div class="name">${escapeHtml(c.peer?.username || "Unknown")}</div>
         <div class="preview">${escapeHtml(preview)}</div>
-      </div>`;
+      </div>
+      ${unread > 0 ? `<span class="unread-badge">${unread > 99 ? "99+" : unread}</span>` : ""}`;
     el.addEventListener("click", () => openConversation(c.id, c.peer));
     list.appendChild(el);
   }
@@ -211,7 +351,7 @@ async function openConversation(conversationId, peer) {
   $("chat-empty").classList.add("hidden");
   $("chat-active").classList.remove("hidden");
   $("peer-name").textContent = peer?.username || "Chat";
-  $("peer-avatar").textContent = initials(peer?.username);
+  setAvatar($("peer-avatar"), peer);
   $("reply-bar").classList.add("hidden");
   $("peer-status").textContent = "";
   renderSidebar();
@@ -224,15 +364,8 @@ async function openConversation(conversationId, peer) {
   renderMessages();
   connectWs(conversationId);
 
-  const unread = state.messages
-    .filter((m) => m.senderId !== state.user.id)
-    .map((m) => m.id);
-  if (unread.length) {
-    await api("/api/messages/receipts", {
-      method: "POST",
-      body: { messageIds: unread, status: "read" },
-    });
-  }
+  await markActiveConversationRead();
+  $("composer-input").focus();
 }
 
 function connectWs(conversationId) {
@@ -276,7 +409,7 @@ function handleWs(ev) {
   }
   if (ev.type === "message") {
     upsertMessage(ev.message);
-    if (ev.message.senderId !== state.user.id) {
+    if (ev.message.senderId !== state.user.id && isViewing()) {
       state.ws?.send(
         JSON.stringify({ type: "mark_read", messageIds: [ev.message.id] }),
       );
@@ -350,8 +483,13 @@ function renderMessages(scrollBottom = true) {
   loadMore.classList.toggle("hidden", !state.hasMore);
 
   for (const m of state.messages) {
+    const mine = m.senderId === state.user.id;
+    const row = document.createElement("div");
+    row.className = "msg-row" + (mine ? " mine" : "");
+    const sender = mine ? state.user : state.peer;
+    row.insertAdjacentHTML("beforeend", avatarHtml(sender, "avatar-xs"));
     const el = document.createElement("div");
-    el.className = "bubble" + (m.senderId === state.user.id ? " mine" : "");
+    el.className = "bubble" + (mine ? " mine" : "");
     el.dataset.id = m.id;
 
     let replyHtml = "";
@@ -390,7 +528,8 @@ function renderMessages(scrollBottom = true) {
     el.addEventListener("dblclick", () => {
       react(m.id, "👍");
     });
-    box.appendChild(el);
+    row.appendChild(el);
+    box.appendChild(row);
   }
 
   if (scrollBottom) box.scrollTop = box.scrollHeight;
@@ -515,10 +654,56 @@ $("logout-btn").addEventListener("click", async () => {
   state.isAdmin = false;
   localStorage.removeItem("privchat_token");
   state.ws?.close();
+  state.activeConversationId = null;
+  stopUnreadPolling();
   showAuth();
 });
 
+function renderAccountAvatar() {
+  setAvatar($("account-avatar"), state.user);
+  setAvatar($("me-avatar"), state.user);
+  $("avatar-remove").classList.toggle("hidden", !state.user?.avatarUrl);
+}
+
+async function resizeAvatar(file, size = 256) {
+  const bitmap = await createImageBitmap(file);
+  const side = Math.min(bitmap.width, bitmap.height);
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  canvas
+    .getContext("2d")
+    .drawImage(
+      bitmap,
+      (bitmap.width - side) / 2,
+      (bitmap.height - side) / 2,
+      side,
+      side,
+      0,
+      0,
+      size,
+      size,
+    );
+  bitmap.close?.();
+  return new Promise((resolve, reject) =>
+    canvas.toBlob(
+      (b) => (b ? resolve(b) : reject(new Error("could not process image"))),
+      "image/jpeg",
+      0.9,
+    ),
+  );
+}
+
+function setAvatarStatus(text, kind) {
+  const status = $("avatar-status");
+  status.textContent = text;
+  status.classList.remove("ok", "err");
+  if (kind) status.classList.add(kind);
+}
+
 function openAccountModal() {
+  setAvatarStatus("");
+  renderAccountAvatar();
   $("password-form").reset();
   const status = $("password-status");
   status.textContent = "";
@@ -580,6 +765,49 @@ $("admin-modal").addEventListener("click", (e) => {
 });
 
 $("account-btn").addEventListener("click", openAccountModal);
+$("me-avatar").addEventListener("click", openAccountModal);
+
+$("avatar-input").addEventListener("change", async (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = "";
+  if (!file) return;
+  setAvatarStatus("Uploading…");
+  try {
+    const blob = await resizeAvatar(file);
+    const fd = new FormData();
+    fd.append("file", new File([blob], "avatar.jpg", { type: "image/jpeg" }));
+    const res = await api("/api/users/avatar", { method: "POST", body: fd });
+    state.user = { ...state.user, ...res.user };
+    renderAccountAvatar();
+    setAvatarStatus("Profile photo updated", "ok");
+    await refreshSidebar();
+    if (state.activeConversationId) renderMessages(false);
+  } catch (err) {
+    setAvatarStatus(err.message, "err");
+  }
+});
+
+$("avatar-remove").addEventListener("click", async () => {
+  setAvatarStatus("Removing…");
+  try {
+    const res = await api("/api/users/avatar", { method: "DELETE" });
+    state.user = { ...state.user, ...res.user };
+    renderAccountAvatar();
+    setAvatarStatus("Profile photo removed", "ok");
+    if (state.activeConversationId) renderMessages(false);
+  } catch (err) {
+    setAvatarStatus(err.message, "err");
+  }
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden || !state.token || !state.user) return;
+  if (state.activeConversationId) markActiveConversationRead();
+  else pollUnread();
+});
+window.addEventListener("focus", () => {
+  if (state.token && state.user) pollUnread();
+});
 $("account-close").addEventListener("click", closeAccountModal);
 $("account-modal").addEventListener("click", (e) => {
   if (e.target === $("account-modal")) closeAccountModal();
@@ -711,23 +939,37 @@ $("composer-input").addEventListener("input", () => {
   }, 1200);
 });
 
+$("composer-input").addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
+  e.preventDefault();
+  $("composer").requestSubmit();
+});
+
 $("composer").addEventListener("submit", async (e) => {
   e.preventDefault();
   const input = $("composer-input");
   const text = input.value.trim();
   if (!text || !state.activeConversationId) return;
   input.value = "";
-  await api("/api/messages", {
-    method: "POST",
-    body: {
-      conversationId: state.activeConversationId,
-      body: text,
-      replyToId: state.replyTo?.id,
-    },
-  });
-  state.replyTo = null;
-  $("reply-bar").classList.add("hidden");
-  state.ws?.send(JSON.stringify({ type: "typing", isTyping: false }));
+  input.focus();
+  try {
+    await api("/api/messages", {
+      method: "POST",
+      body: {
+        conversationId: state.activeConversationId,
+        body: text,
+        replyToId: state.replyTo?.id,
+      },
+    });
+    state.replyTo = null;
+    $("reply-bar").classList.add("hidden");
+    state.ws?.send(JSON.stringify({ type: "typing", isTyping: false }));
+  } catch (err) {
+    input.value = text;
+    alert(err.message);
+  } finally {
+    input.focus();
+  }
 });
 
 $("file-input").addEventListener("change", async (e) => {

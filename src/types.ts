@@ -28,6 +28,9 @@ export interface UserRow {
   password_hash: string;
   password_salt: string;
   created_at: number;
+  avatar_key?: string | null;
+  avatar_content_type?: string | null;
+  avatar_updated_at?: number | null;
 }
 
 export interface SessionRow {
@@ -43,6 +46,7 @@ export interface SessionRow {
 export interface PublicUser {
   id: string;
   username: string;
+  avatarUrl: string | null;
 }
 
 export interface MessageDTO {

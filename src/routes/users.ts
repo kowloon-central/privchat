@@ -1,6 +1,16 @@
 import { requireAuth } from "../auth";
 import type { Env } from "../types";
-import { error, json } from "../utils";
+import {
+  ALLOWED_IMAGE_TYPES,
+  MAX_AVATAR_BYTES,
+  avatarUrlFor,
+  error,
+  hmacVerify,
+  id,
+  json,
+  mediaSigningSecret,
+  now,
+} from "../utils";
 
 export async function handleUserRoutes(
   request: Request,
@@ -16,13 +26,18 @@ export async function handleUserRoutes(
     if (q.length < 2) return error("query must be at least 2 characters");
 
     const rows = await env.DB.prepare(
-      `SELECT id, username FROM users
+      `SELECT id, username, avatar_key, avatar_updated_at FROM users
        WHERE username LIKE ? AND id != ?
        ORDER BY username ASC
        LIMIT 20`,
     )
       .bind(`${q}%`, auth.user.id)
-      .all<{ id: string; username: string }>();
+      .all<{
+        id: string;
+        username: string;
+        avatar_key: string | null;
+        avatar_updated_at: number | null;
+      }>();
 
     // Annotate with contact status relative to me
     const results = [];
@@ -40,10 +55,109 @@ export async function handleUserRoutes(
       results.push({
         id: u.id,
         username: u.username,
+        avatarUrl: await avatarUrlFor(env, u),
         relation: contact?.status || (incoming?.status === "pending" ? "incoming" : null),
       });
     }
     return json({ users: results });
+  }
+
+  if (path === "/api/users/avatar" && request.method === "POST") {
+    const auth = await requireAuth(request, env);
+    if (auth instanceof Response) return auth;
+
+    const contentType = request.headers.get("content-type") || "";
+    if (!contentType.includes("multipart/form-data")) {
+      return error("multipart/form-data required");
+    }
+    const form = await request.formData();
+    const file = form.get("file");
+    if (!(file instanceof File)) return error("file required");
+
+    const type = file.type || "application/octet-stream";
+    if (!ALLOWED_IMAGE_TYPES.has(type)) {
+      return error("only jpeg, png, webp, gif allowed", 415);
+    }
+    if (file.size > MAX_AVATAR_BYTES) {
+      return error(`avatar too large (max ${MAX_AVATAR_BYTES} bytes)`, 413);
+    }
+
+    const previous = await env.DB.prepare(`SELECT avatar_key FROM users WHERE id = ?`)
+      .bind(auth.user.id)
+      .first<{ avatar_key: string | null }>();
+
+    const key = `avatars/${auth.user.id}/${id("av")}`;
+    await env.MEDIA.put(key, await file.arrayBuffer(), {
+      httpMetadata: { contentType: type },
+      customMetadata: { userId: auth.user.id },
+    });
+    const t = now();
+    await env.DB.prepare(
+      `UPDATE users SET avatar_key = ?, avatar_content_type = ?, avatar_updated_at = ? WHERE id = ?`,
+    )
+      .bind(key, type, t, auth.user.id)
+      .run();
+    if (previous?.avatar_key) await env.MEDIA.delete(previous.avatar_key);
+
+    return json({
+      user: {
+        id: auth.user.id,
+        username: auth.user.username,
+        avatarUrl: await avatarUrlFor(env, {
+          id: auth.user.id,
+          avatar_key: key,
+          avatar_updated_at: t,
+        }),
+      },
+    });
+  }
+
+  if (path === "/api/users/avatar" && request.method === "DELETE") {
+    const auth = await requireAuth(request, env);
+    if (auth instanceof Response) return auth;
+    const previous = await env.DB.prepare(`SELECT avatar_key FROM users WHERE id = ?`)
+      .bind(auth.user.id)
+      .first<{ avatar_key: string | null }>();
+    await env.DB.prepare(
+      `UPDATE users SET avatar_key = NULL, avatar_content_type = NULL, avatar_updated_at = ? WHERE id = ?`,
+    )
+      .bind(now(), auth.user.id)
+      .run();
+    if (previous?.avatar_key) await env.MEDIA.delete(previous.avatar_key);
+    return json({
+      user: { id: auth.user.id, username: auth.user.username, avatarUrl: null },
+    });
+  }
+
+  const avatarMatch = path.match(/^\/api\/avatars\/([^/]+)$/);
+  if (avatarMatch && request.method === "GET") {
+    const userId = avatarMatch[1];
+    const version = url.searchParams.get("v") || "0";
+    const exp = Number(url.searchParams.get("exp") || "0");
+    const sig = url.searchParams.get("sig") || "";
+    if (!exp || !sig) return error("missing signature", 401);
+    if (exp < Math.floor(Date.now() / 1000)) return error("URL expired", 401);
+    const ok = await hmacVerify(
+      mediaSigningSecret(env),
+      `avatar.${userId}.${version}.${exp}`,
+      sig,
+    );
+    if (!ok) return error("invalid signature", 401);
+
+    const row = await env.DB.prepare(
+      `SELECT avatar_key, avatar_content_type FROM users WHERE id = ?`,
+    )
+      .bind(userId)
+      .first<{ avatar_key: string | null; avatar_content_type: string | null }>();
+    if (!row?.avatar_key) return error("not found", 404);
+    const obj = await env.MEDIA.get(row.avatar_key);
+    if (!obj) return error("not found", 404);
+
+    const headers = new Headers();
+    obj.writeHttpMetadata(headers);
+    headers.set("content-type", row.avatar_content_type || "image/jpeg");
+    headers.set("cache-control", "private, max-age=86400");
+    return new Response(obj.body, { headers });
   }
 
   return null;

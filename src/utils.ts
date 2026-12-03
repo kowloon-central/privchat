@@ -137,3 +137,29 @@ export async function signedMediaUrl(
   const sig = await hmacSign(mediaSigningSecret(env), payload);
   return `${requestOrigin}/api/media/${mediaId}/content?exp=${exp}&sig=${sig}`;
 }
+
+export const MAX_AVATAR_BYTES = 1024 * 1024;
+
+const DAY_SECONDS = 24 * 60 * 60;
+
+/**
+ * Signed avatar URL. Expiry is bucketed to day boundaries so the URL stays
+ * stable (and browser-cacheable) within a day; `v` busts the cache on change.
+ */
+export async function signedAvatarUrl(
+  env: Env,
+  userId: string,
+  version: number,
+): Promise<string> {
+  const exp = (Math.floor(Date.now() / 1000 / DAY_SECONDS) + 2) * DAY_SECONDS;
+  const sig = await hmacSign(mediaSigningSecret(env), `avatar.${userId}.${version}.${exp}`);
+  return `/api/avatars/${userId}?v=${version}&exp=${exp}&sig=${sig}`;
+}
+
+export async function avatarUrlFor(
+  env: Env,
+  user: { id: string; avatar_key?: string | null; avatar_updated_at?: number | null },
+): Promise<string | null> {
+  if (!user.avatar_key) return null;
+  return signedAvatarUrl(env, user.id, user.avatar_updated_at || 0);
+}

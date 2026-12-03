@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Privchat</title>
-    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link id="favicon" rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
@@ -46,9 +46,12 @@
       <section id="shell" class="shell hidden">
         <aside class="sidebar">
           <div class="side-header">
-            <div>
-              <div class="brand" style="font-size: 1.1rem">Privchat</div>
-              <div class="who" id="me-name"></div>
+            <div class="me">
+              <button type="button" class="avatar avatar-sm avatar-btn" id="me-avatar" title="Profile photo">?</button>
+              <div>
+                <div class="brand" style="font-size: 1.1rem">Privchat</div>
+                <div class="who" id="me-name"></div>
+              </div>
             </div>
             <div class="side-header-actions">
               <button class="icon-btn hidden" id="admin-btn" title="Admin">▣</button>
@@ -94,7 +97,7 @@
                 📎
                 <input type="file" id="file-input" accept="image/jpeg,image/png,image/webp,image/gif" hidden />
               </label>
-              <textarea id="composer-input" rows="1" placeholder="Type a message"></textarea>
+              <textarea id="composer-input" rows="1" placeholder="Type a message (Enter to send, Shift+Enter for new line)"></textarea>
               <button class="send" type="submit" title="Send">➤</button>
             </form>
           </div>
@@ -120,6 +123,17 @@
           <h2 id="account-title">Account</h2>
           <button class="icon-btn" id="account-close" type="button" title="Close">✕</button>
         </div>
+        <div class="avatar-editor">
+          <div class="avatar avatar-lg" id="account-avatar">?</div>
+          <div class="avatar-actions">
+            <label class="small-btn avatar-upload">
+              Change photo
+              <input type="file" id="avatar-input" accept="image/jpeg,image/png,image/webp,image/gif" hidden />
+            </label>
+            <button type="button" class="small-btn hidden" id="avatar-remove">Remove</button>
+          </div>
+        </div>
+        <div class="form-status" id="avatar-status"></div>
         <p class="modal-lead">Change your password. Other devices stay signed in.</p>
         <form id="password-form">
           <div class="field">

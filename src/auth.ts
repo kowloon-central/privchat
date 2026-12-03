@@ -1,5 +1,6 @@
 import type { Env, PublicUser, SessionRow, UserRow } from "./types";
 import {
+  avatarUrlFor,
   getBearerToken,
   id,
   now,
@@ -33,8 +34,11 @@ export async function hashToken(rawToken: string, env: Env): Promise<string> {
   return sha256Hex(`${sessionSecret(env)}:${rawToken}`);
 }
 
-export function publicUser(u: Pick<UserRow, "id" | "username">): PublicUser {
-  return { id: u.id, username: u.username };
+export async function publicUser(
+  env: Env,
+  u: Pick<UserRow, "id" | "username" | "avatar_key" | "avatar_updated_at">,
+): Promise<PublicUser> {
+  return { id: u.id, username: u.username, avatarUrl: await avatarUrlFor(env, u) };
 }
 
 export interface AuthContext {
@@ -55,7 +59,8 @@ export async function requireAuth(request: Request, env: Env): Promise<AuthConte
   const tokenHash = await hashToken(raw, env);
   const row = await env.DB.prepare(
     `SELECT s.id AS session_id, s.user_id, s.token_hash, s.device_name, s.created_at AS session_created,
-            s.last_seen_at, s.expires_at, u.id AS uid, u.username
+            s.last_seen_at, s.expires_at, u.id AS uid, u.username,
+            u.avatar_key, u.avatar_updated_at
      FROM sessions s
      JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = ?`,
@@ -71,6 +76,8 @@ export async function requireAuth(request: Request, env: Env): Promise<AuthConte
       expires_at: number;
       uid: string;
       username: string;
+      avatar_key: string | null;
+      avatar_updated_at: number | null;
     }>();
 
   if (!row) {
@@ -97,7 +104,15 @@ export async function requireAuth(request: Request, env: Env): Promise<AuthConte
   }
 
   return {
-    user: { id: row.uid, username: row.username },
+    user: {
+      id: row.uid,
+      username: row.username,
+      avatarUrl: await avatarUrlFor(env, {
+        id: row.uid,
+        avatar_key: row.avatar_key,
+        avatar_updated_at: row.avatar_updated_at,
+      }),
+    },
     session: {
       id: row.session_id,
       user_id: row.user_id,
