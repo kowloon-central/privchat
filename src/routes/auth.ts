@@ -51,7 +51,7 @@ export async function handleAuthRoutes(
     const maxAge = Math.floor((session.expiresAt - t) / 1000);
     return json(
       {
-        user: { id: userId, username, avatarUrl: null },
+        user: { id: userId, username, nickname: null, avatarUrl: null },
         token: session.token,
         expiresAt: session.expiresAt,
       },

@@ -30,6 +30,20 @@ export class ChatRoom implements DurableObject {
       return new Response("Expected WebSocket", { status: 426 });
     }
 
+    if (url.pathname === "/inbox") {
+      const userId = url.searchParams.get("userId");
+      if (!userId) return new Response("userId required", { status: 400 });
+      const pair = new WebSocketPair();
+      const [client, server] = Object.values(pair);
+      this.state.acceptWebSocket(server);
+      server.serializeAttachment({
+        userId,
+        sessionId: "inbox",
+        conversationId: "inbox",
+      } satisfies Attachment);
+      return new Response(null, { status: 101, webSocket: client });
+    }
+
     const token = url.searchParams.get("token");
     const conversationId = url.searchParams.get("conversationId");
     if (!token || !conversationId) {

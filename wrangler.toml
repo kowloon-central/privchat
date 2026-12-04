@@ -33,10 +33,16 @@ new_sqlite_classes = ["ChatRoom"]
 # [vars]
 # SESSION_TTL_DAYS = "30"
 
+[triggers]
+# Daily chat-log housekeeping (03:17 UTC)
+crons = ["17 3 * * *"]
+
 [vars]
 SESSION_TTL_DAYS = "30"
 MEDIA_URL_TTL_SECONDS = "300"
 MAX_IMAGE_BYTES = "5242880"
+# Estimated chat-log storage budget enforced by the daily cron (50 MB)
+CHATLOG_MAX_BYTES = "52428800"
 # Comma-separated usernames for /api/admin/*
 ADMIN_USERNAMES = "patrick"
 CF_ACCOUNT_ID = "1d5e6aa7ecc25ad22fd59765edd0d9a5"

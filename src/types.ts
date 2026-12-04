@@ -16,6 +16,8 @@ export interface Env {
   CF_ACCOUNT_ID?: string;
   /** Worker script name for analytics filter (default privchat). */
   CF_WORKER_NAME?: string;
+  /** Max estimated chat-log storage (bytes) enforced by the daily housekeeping cron. */
+  CHATLOG_MAX_BYTES?: string;
 }
 
 export type ContactStatus = "pending" | "accepted" | "blocked";
@@ -28,6 +30,7 @@ export interface UserRow {
   password_hash: string;
   password_salt: string;
   created_at: number;
+  nickname?: string | null;
   avatar_key?: string | null;
   avatar_content_type?: string | null;
   avatar_updated_at?: number | null;
@@ -46,6 +49,7 @@ export interface SessionRow {
 export interface PublicUser {
   id: string;
   username: string;
+  nickname: string | null;
   avatarUrl: string | null;
 }
 
@@ -83,4 +87,5 @@ export type WsServerEvent =
   | { type: "typing"; userId: string; isTyping: boolean }
   | { type: "receipt"; messageId: string; userId: string; status: ReceiptStatus; updatedAt: number }
   | { type: "pong" }
+  | { type: "inbox"; reason: string; conversationId?: string }
   | { type: "error"; error: string };

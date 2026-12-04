@@ -17,9 +17,11 @@ const state = {
   unreadTotal: 0,
   unreadByConv: {},
   unreadTimer: null,
+  inbox: null,
+  inboxRetry: null,
 };
 
-const BASE_TITLE = "Privchat";
+const BASE_TITLE = "PrivChat";
 const UNREAD_POLL_MS = 20000;
 
 const $ = (id) => document.getElementById(id);
@@ -46,7 +48,7 @@ function showAuth(err = "") {
 function showApp() {
   $("auth").classList.add("hidden");
   $("shell").classList.remove("hidden");
-  $("me-name").textContent = state.user?.username || "";
+  $("me-name").textContent = displayName(state.user);
   setAvatar($("me-avatar"), state.user);
   startUnreadPolling();
   $("admin-btn").classList.toggle("hidden", !state.isAdmin);
@@ -60,6 +62,10 @@ function formatBytes(n) {
   return `${(v / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
+function displayName(user) {
+  return user?.nickname || user?.username || "";
+}
+
 function initials(name) {
   return (name || "?").slice(0, 2);
 }
@@ -69,7 +75,7 @@ function avatarInner(user) {
   const img = url
     ? `<img src="${escapeHtml(url)}" alt="" onerror="this.remove()" />`
     : "";
-  return `${escapeHtml(initials(user?.username))}${img}`;
+  return `${escapeHtml(initials(displayName(user)))}${img}`;
 }
 
 function avatarHtml(user, extraClass = "") {
@@ -165,14 +171,54 @@ async function pollUnread() {
   }
 }
 
+function connectInbox() {
+  if (!state.token || !state.user) return;
+  if (state.inbox && state.inbox.readyState <= 1) return;
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  const ws = new WebSocket(
+    `${proto}://${location.host}/ws?inbox=1&token=${encodeURIComponent(state.token)}`,
+  );
+  state.inbox = ws;
+  ws.onmessage = (ev) => {
+    let msg;
+    try {
+      msg = JSON.parse(ev.data);
+    } catch {
+      return;
+    }
+    if (msg.type === "inbox") pollUnread();
+  };
+  ws.onclose = () => {
+    if (state.inbox !== ws) return;
+    state.inbox = null;
+    if (state.token && state.user) {
+      clearTimeout(state.inboxRetry);
+      state.inboxRetry = setTimeout(connectInbox, 3000);
+    }
+  };
+}
+
+function disconnectInbox() {
+  clearTimeout(state.inboxRetry);
+  const ws = state.inbox;
+  state.inbox = null;
+  try {
+    ws?.close();
+  } catch {
+    /* ignore */
+  }
+}
+
 function startUnreadPolling() {
   clearInterval(state.unreadTimer);
   state.unreadTimer = setInterval(pollUnread, UNREAD_POLL_MS);
+  connectInbox();
 }
 
 function stopUnreadPolling() {
   clearInterval(state.unreadTimer);
   state.unreadTimer = null;
+  disconnectInbox();
   applyUnread(0, {});
 }
 
@@ -234,6 +280,12 @@ async function refreshSidebar() {
   state.contacts = contacts.contacts || [];
   state.incoming = contacts.incoming || [];
   const active = state.activeConversationId;
+  const activeConv = active && state.conversations.find((x) => x.id === active);
+  if (activeConv?.peer) {
+    state.peer = activeConv.peer;
+    $("peer-name").textContent = displayName(state.peer) || "Chat";
+    setAvatar($("peer-avatar"), state.peer);
+  }
   if (active && isViewing()) {
     const c = state.conversations.find((x) => x.id === active);
     if (c) c.unreadCount = 0;
@@ -254,8 +306,8 @@ function renderSidebar() {
       el.innerHTML = `
         ${avatarHtml(u)}
         <div class="meta">
-          <div class="name">${escapeHtml(u.username)}</div>
-          <div class="preview">${u.relation || "not contacted"}</div>
+          <div class="name">${escapeHtml(displayName(u))}</div>
+          <div class="preview">@${escapeHtml(u.username)} · ${u.relation || "not contacted"}</div>
         </div>
         <button class="small-btn" data-add="${u.id}">Add</button>`;
       el.querySelector("[data-add]")?.addEventListener("click", async (e) => {
@@ -279,7 +331,7 @@ function renderSidebar() {
         el.innerHTML = `
           ${avatarHtml(c.user)}
           <div class="meta">
-            <div class="name">${escapeHtml(c.user.username)}</div>
+            <div class="name">${escapeHtml(displayName(c.user))}</div>
             <div class="preview">wants to connect</div>
           </div>
           <button class="small-btn" data-accept="${c.user.id}">Accept</button>`;
@@ -302,7 +354,7 @@ function renderSidebar() {
       el.innerHTML = `
         ${avatarHtml(c.user)}
         <div class="meta">
-          <div class="name">${escapeHtml(c.user.username)}</div>
+          <div class="name">${escapeHtml(displayName(c.user))}</div>
           <div class="preview">${c.status}</div>
         </div>`;
       if (c.status === "accepted") {
@@ -334,7 +386,7 @@ function renderSidebar() {
     el.innerHTML = `
       ${avatarHtml(c.peer)}
       <div class="meta">
-        <div class="name">${escapeHtml(c.peer?.username || "Unknown")}</div>
+        <div class="name">${escapeHtml(displayName(c.peer) || "Unknown")}</div>
         <div class="preview">${escapeHtml(preview)}</div>
       </div>
       ${unread > 0 ? `<span class="unread-badge">${unread > 99 ? "99+" : unread}</span>` : ""}`;
@@ -350,7 +402,7 @@ async function openConversation(conversationId, peer) {
   $("shell").classList.add("chat-open");
   $("chat-empty").classList.add("hidden");
   $("chat-active").classList.remove("hidden");
-  $("peer-name").textContent = peer?.username || "Chat";
+  $("peer-name").textContent = displayName(peer) || "Chat";
   setAvatar($("peer-avatar"), peer);
   $("reply-bar").classList.add("hidden");
   $("peer-status").textContent = "";
@@ -499,7 +551,7 @@ function renderMessages(scrollBottom = true) {
     }
 
     let mediaHtml = "";
-    for (const media of m.media || []) {
+    for (const media of m.deletedForEveryone ? [] : m.media || []) {
       mediaHtml += `<img class="attach" src="${media.url}" alt="image" loading="lazy" />`;
     }
 
@@ -507,9 +559,7 @@ function renderMessages(scrollBottom = true) {
       ? `<div class="body deleted">This message was deleted</div>`
       : `<div class="body">${escapeHtml(m.body || "")}</div>`;
 
-    const reactions = (m.reactions || [])
-      .map((r) => `<span>${r.emoji}</span>`)
-      .join("");
+    const reactions = reactionChips(m);
 
     el.innerHTML = `
       ${replyHtml}
@@ -521,13 +571,26 @@ function renderMessages(scrollBottom = true) {
         <span class="${receiptClass(m)}">${receiptIcon(m)}</span>
       </div>`;
 
-    el.addEventListener("contextmenu", (e) => {
-      e.preventDefault();
-      showMenu(e.clientX, e.clientY, m);
+    el.querySelectorAll("[data-emoji]").forEach((chip) => {
+      chip.addEventListener("click", () => toggleReaction(m, chip.dataset.emoji));
     });
-    el.addEventListener("dblclick", () => {
-      react(m.id, "👍");
-    });
+
+    if (!m.deletedForEveryone) {
+      const more = document.createElement("button");
+      more.type = "button";
+      more.className = "msg-more";
+      more.title = "React or more actions";
+      more.setAttribute("aria-label", "Message actions");
+      more.setAttribute("aria-haspopup", "menu");
+      more.innerHTML = "&#8964;";
+      more.addEventListener("click", (e) => {
+        e.stopPropagation();
+        showMessageMenu(more, m);
+      });
+      row.append(el, more);
+      box.appendChild(row);
+      continue;
+    }
     row.appendChild(el);
     box.appendChild(row);
   }
@@ -535,34 +598,86 @@ function renderMessages(scrollBottom = true) {
   if (scrollBottom) box.scrollTop = box.scrollHeight;
 }
 
-function showMenu(x, y, m) {
-  const menu = $("menu");
-  menu.classList.remove("hidden");
-  menu.style.left = `${x}px`;
-  menu.style.top = `${y}px`;
-  menu.innerHTML = "";
-  const items = [
-    ["Reply", () => setReply(m)],
-    ["React 👍", () => react(m.id, "👍")],
-    ["React ❤️", () => react(m.id, "❤️")],
-    ["React 😂", () => react(m.id, "😂")],
-  ];
-  if (m.senderId === state.user.id && !m.deletedForEveryone) {
-    items.push(["Edit", () => editMessage(m)]);
-    items.push(["Delete for everyone", () => deleteMessage(m.id, "everyone")]);
-  }
-  items.push(["Delete for me", () => deleteMessage(m.id, "me")]);
+const EMOJI_CHOICES = [
+  "👍", "❤️", "😂", "😮", "😢", "🙏",
+  "🔥", "🎉", "👏", "😍", "🤔", "😡",
+  "👎", "💯", "🙌", "😅", "🤝", "✅",
+];
 
+function myReactions(m) {
+  return new Set(
+    (m.reactions || []).filter((r) => r.userId === state.user.id).map((r) => r.emoji),
+  );
+}
+
+function reactionChips(m) {
+  const groups = new Map();
+  for (const r of m.reactions || []) {
+    const g = groups.get(r.emoji) || { count: 0, mine: false };
+    g.count++;
+    if (r.userId === state.user.id) g.mine = true;
+    groups.set(r.emoji, g);
+  }
+  return [...groups.entries()]
+    .map(
+      ([emoji, g]) =>
+        `<button type="button" class="reaction-chip${g.mine ? " mine" : ""}" data-emoji="${emoji}" title="${g.mine ? "Click to remove your reaction" : "Click to react"}">${emoji}${g.count > 1 ? ` <small>${g.count}</small>` : ""}</button>`,
+    )
+    .join("");
+}
+
+function closeMenu() {
+  $("menu").classList.add("hidden");
+}
+
+function showMessageMenu(anchor, m) {
+  const menu = $("menu");
+  menu.innerHTML = "";
+  menu.classList.remove("hidden");
+
+  const mine = myReactions(m);
+  const picker = document.createElement("div");
+  picker.className = "emoji-picker";
+  for (const emoji of EMOJI_CHOICES) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "emoji-btn" + (mine.has(emoji) ? " active" : "");
+    b.textContent = emoji;
+    b.title = mine.has(emoji) ? "Remove reaction" : "React";
+    b.addEventListener("click", () => {
+      closeMenu();
+      toggleReaction(m, emoji);
+    });
+    picker.appendChild(b);
+  }
+  menu.appendChild(picker);
+
+  const items = [["Reply", () => setReply(m)]];
+  if (m.senderId === state.user.id) {
+    items.push(["Edit", () => editMessage(m)]);
+    items.push(["Delete", () => deleteMessage(m.id)]);
+  }
   for (const [label, fn] of items) {
     const b = document.createElement("button");
     b.type = "button";
+    b.className = "menu-item" + (label === "Delete" ? " danger" : "");
     b.textContent = label;
     b.addEventListener("click", () => {
-      menu.classList.add("hidden");
+      closeMenu();
       fn();
     });
     menu.appendChild(b);
   }
+
+  const rect = anchor.getBoundingClientRect();
+  const mw = menu.offsetWidth;
+  const mh = menu.offsetHeight;
+  let left = rect.left + rect.width / 2 - mw / 2;
+  left = Math.max(8, Math.min(left, window.innerWidth - mw - 8));
+  let top = rect.bottom + 6;
+  if (top + mh > window.innerHeight - 8) top = Math.max(8, rect.top - mh - 6);
+  menu.style.left = `${left}px`;
+  menu.style.top = `${top}px`;
 }
 
 function setReply(m) {
@@ -572,11 +687,32 @@ function setReply(m) {
   $("composer-input").focus();
 }
 
-async function react(messageId, emoji) {
-  await api(`/api/messages/${messageId}/reactions`, {
-    method: "POST",
-    body: { emoji },
-  });
+async function toggleReaction(m, emoji) {
+  const remove = myReactions(m).has(emoji);
+  m.reactions = m.reactions || [];
+  if (remove) {
+    m.reactions = m.reactions.filter(
+      (r) => !(r.userId === state.user.id && r.emoji === emoji),
+    );
+  } else {
+    m.reactions.push({ userId: state.user.id, emoji });
+  }
+  renderMessages(false);
+  try {
+    await api(`/api/messages/${m.id}/reactions`, {
+      method: "POST",
+      body: remove ? { emoji, remove: true } : { emoji },
+    });
+  } catch (err) {
+    alert(err.message);
+    const data = await api(
+      `/api/conversations/${state.activeConversationId}/messages?limit=40`,
+    ).catch(() => null);
+    if (data) {
+      state.messages = data.messages || [];
+      renderMessages(false);
+    }
+  }
 }
 
 async function editMessage(m) {
@@ -585,8 +721,15 @@ async function editMessage(m) {
   await api(`/api/messages/${m.id}`, { method: "PATCH", body: { body } });
 }
 
-async function deleteMessage(id, scope) {
-  await api(`/api/messages/${id}?scope=${scope}`, { method: "DELETE" });
+async function deleteMessage(id) {
+  const m = state.messages.find((x) => x.id === id);
+  if (!m || m.senderId !== state.user.id) return;
+  if (!confirm("Delete this message for everyone?")) return;
+  try {
+    await api(`/api/messages/${id}`, { method: "DELETE" });
+  } catch (err) {
+    alert(err.message);
+  }
 }
 
 function escapeHtml(s) {
@@ -659,6 +802,12 @@ $("logout-btn").addEventListener("click", async () => {
   showAuth();
 });
 
+function renderAccountProfile() {
+  $("nickname-input").value = state.user?.nickname || "";
+  $("nickname-input").placeholder = state.user?.username || "Nickname";
+  $("account-username").textContent = `Login username: @${state.user?.username || ""}`;
+}
+
 function renderAccountAvatar() {
   setAvatar($("account-avatar"), state.user);
   setAvatar($("me-avatar"), state.user);
@@ -694,6 +843,13 @@ async function resizeAvatar(file, size = 256) {
   );
 }
 
+function setNicknameStatus(text, kind) {
+  const status = $("nickname-status");
+  status.textContent = text;
+  status.classList.remove("ok", "err");
+  if (kind) status.classList.add(kind);
+}
+
 function setAvatarStatus(text, kind) {
   const status = $("avatar-status");
   status.textContent = text;
@@ -703,6 +859,8 @@ function setAvatarStatus(text, kind) {
 
 function openAccountModal() {
   setAvatarStatus("");
+  setNicknameStatus("");
+  renderAccountProfile();
   renderAccountAvatar();
   $("password-form").reset();
   const status = $("password-status");
@@ -718,6 +876,21 @@ function closeAccountModal() {
 
 function closeAdminModal() {
   $("admin-modal").classList.add("hidden");
+}
+
+function chatlogHtml(c) {
+  if (!c) return "";
+  const pct = Math.min(100, Number(c.percentUsed || 0));
+  const last = c.lastRun
+    ? `Last run ${new Date(c.lastRun.ranAt).toLocaleString()} (${c.lastRun.trigger}${c.lastRun.dryRun ? ", dry run" : ""}): removed ${c.lastRun.messagesDeleted} messages, ${c.lastRun.mediaDeleted} media, ${c.lastRun.orphanObjectsDeleted} orphan objects`
+    : "No housekeeping run recorded yet";
+  return `
+      <div class="admin-stat">
+        <div class="label">Chat log budget (housekeeping)</div>
+        <div class="value">${formatBytes(c.estimatedBytes)} / ${formatBytes(c.budgetBytes)}</div>
+        <div class="admin-bar"><span style="width:${pct.toFixed(2)}%"></span></div>
+        <div class="sub">${pct.toFixed(1)}% · ${c.messageCount} messages · ${c.schedule}. Oldest messages and their media are pruned to ${Math.round((c.pruneTargetRatio || 0.9) * 100)}% of the budget when exceeded.<br>${escapeHtml(last)}</div>
+      </div>`;
 }
 
 async function openAdminModal() {
@@ -748,6 +921,7 @@ async function openAdminModal() {
         <div class="label">Bandwidth (response body)</div>
         ${bwHtml}
       </div>
+      ${chatlogHtml(s.chatlog)}
       <div class="admin-stat">
         <div class="label">Media stored (R2 via D1)</div>
         <div class="value">${formatBytes(s.media?.bytesStored)}</div>
@@ -766,6 +940,26 @@ $("admin-modal").addEventListener("click", (e) => {
 
 $("account-btn").addEventListener("click", openAccountModal);
 $("me-avatar").addEventListener("click", openAccountModal);
+
+$("nickname-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  setNicknameStatus("Saving…");
+  try {
+    const res = await api("/api/users/profile", {
+      method: "PATCH",
+      body: { nickname: $("nickname-input").value },
+    });
+    state.user = { ...state.user, ...res.user };
+    $("me-name").textContent = displayName(state.user);
+    renderAccountAvatar();
+    renderAccountProfile();
+    setNicknameStatus(state.user.nickname ? "Nickname saved" : "Nickname cleared", "ok");
+    if (state.activeConversationId) renderMessages(false);
+    await refreshSidebar();
+  } catch (err) {
+    setNicknameStatus(err.message, "err");
+  }
+});
 
 $("avatar-input").addEventListener("change", async (e) => {
   const file = e.target.files?.[0];
@@ -922,7 +1116,7 @@ $("in-chat-search").addEventListener("keydown", async (e) => {
 
 $("block-btn").addEventListener("click", async () => {
   if (!state.peer) return;
-  if (!confirm(`Block ${state.peer.username}?`)) return;
+  if (!confirm(`Block ${displayName(state.peer)}?`)) return;
   await api("/api/contacts/block", { method: "POST", body: { userId: state.peer.id } });
   state.activeConversationId = null;
   $("chat-active").classList.add("hidden");
@@ -972,29 +1166,73 @@ $("composer").addEventListener("submit", async (e) => {
   }
 });
 
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const UPLOAD_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
+
+async function shrinkImage(file) {
+  const bitmap = await createImageBitmap(file);
+  let scale = Math.min(1, 2560 / Math.max(bitmap.width, bitmap.height));
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise((r) => canvas.toBlob(r, "image/jpeg", 0.85));
+    if (blob && blob.size <= MAX_IMAGE_BYTES) {
+      bitmap.close?.();
+      return new File([blob], "screenshot.jpg", { type: "image/jpeg" });
+    }
+    scale *= 0.7;
+  }
+  bitmap.close?.();
+  throw new Error("image is too large");
+}
+
+async function sendImageFile(file) {
+  if (!file || !state.activeConversationId) return;
+  const conversationId = state.activeConversationId;
+  try {
+    if (!UPLOAD_TYPES.has(file.type)) throw new Error("only jpeg, png, webp, gif images are supported");
+    if (file.size > MAX_IMAGE_BYTES) file = await shrinkImage(file);
+    const fd = new FormData();
+    fd.append("file", file, file.name || "image.png");
+    fd.append("conversationId", conversationId);
+    const uploaded = await api("/api/media/upload", { method: "POST", body: fd });
+    await api("/api/messages", {
+      method: "POST",
+      body: {
+        conversationId,
+        body: "",
+        mediaId: uploaded.media.id,
+        replyToId: state.replyTo?.id,
+      },
+    });
+    state.replyTo = null;
+    $("reply-bar").classList.add("hidden");
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
 $("file-input").addEventListener("change", async (e) => {
   const file = e.target.files?.[0];
   e.target.value = "";
-  if (!file || !state.activeConversationId) return;
-  const fd = new FormData();
-  fd.append("file", file);
-  fd.append("conversationId", state.activeConversationId);
-  const uploaded = await api("/api/media/upload", { method: "POST", body: fd });
-  await api("/api/messages", {
-    method: "POST",
-    body: {
-      conversationId: state.activeConversationId,
-      body: "",
-      mediaId: uploaded.media.id,
-      replyToId: state.replyTo?.id,
-    },
-  });
-  state.replyTo = null;
-  $("reply-bar").classList.add("hidden");
+  await sendImageFile(file);
+});
+
+$("composer-input").addEventListener("paste", async (e) => {
+  const items = [...(e.clipboardData?.items || [])];
+  const imageItem = items.find((it) => it.kind === "file" && it.type.startsWith("image/"));
+  if (!imageItem) return;
+  const file = imageItem.getAsFile();
+  if (!file) return;
+  e.preventDefault();
+  await sendImageFile(file);
+  $("composer-input").focus();
 });
 
 document.addEventListener("click", (e) => {
-  if (!$("menu").contains(e.target)) $("menu").classList.add("hidden");
+  if (!$("menu").contains(e.target)) closeMenu();
 });
 
 bootstrap();

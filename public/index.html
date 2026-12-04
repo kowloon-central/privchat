@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Privchat</title>
+    <title>PrivChat</title>
     <link id="favicon" rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/styles.css" />
   </head>
@@ -49,7 +49,7 @@
             <div class="me">
               <button type="button" class="avatar avatar-sm avatar-btn" id="me-avatar" title="Profile photo">?</button>
               <div>
-                <div class="brand" style="font-size: 1.1rem">Privchat</div>
+                <div class="brand" style="font-size: 1.1rem">PrivChat</div>
                 <div class="who" id="me-name"></div>
               </div>
             </div>
@@ -97,7 +97,7 @@
                 📎
                 <input type="file" id="file-input" accept="image/jpeg,image/png,image/webp,image/gif" hidden />
               </label>
-              <textarea id="composer-input" rows="1" placeholder="Type a message (Enter to send, Shift+Enter for new line)"></textarea>
+              <textarea id="composer-input" rows="1" placeholder="Type a message (Enter to send, Shift+Enter for new line, paste images)"></textarea>
               <button class="send" type="submit" title="Send">➤</button>
             </form>
           </div>
@@ -123,6 +123,17 @@
           <h2 id="account-title">Account</h2>
           <button class="icon-btn" id="account-close" type="button" title="Close">✕</button>
         </div>
+        <form id="nickname-form" class="nickname-form">
+          <div class="field">
+            <label for="nickname-input">Nickname</label>
+            <input id="nickname-input" maxlength="32" autocomplete="nickname" />
+          </div>
+          <div class="nickname-row">
+            <span class="hint" id="account-username"></span>
+            <button class="small-btn" type="submit">Save nickname</button>
+          </div>
+          <div class="form-status" id="nickname-status"></div>
+        </form>
         <div class="avatar-editor">
           <div class="avatar avatar-lg" id="account-avatar">?</div>
           <div class="avatar-actions">

@@ -1,4 +1,4 @@
-import type { Env } from "./types";
+import type { Env, PublicUser } from "./types";
 
 export function json(data: unknown, status = 200, headers: HeadersInit = {}): Response {
   return new Response(JSON.stringify(data), {
@@ -162,4 +162,22 @@ export async function avatarUrlFor(
 ): Promise<string | null> {
   if (!user.avatar_key) return null;
   return signedAvatarUrl(env, user.id, user.avatar_updated_at || 0);
+}
+
+export async function userDto(
+  env: Env,
+  u: {
+    id: string;
+    username: string;
+    nickname?: string | null;
+    avatar_key?: string | null;
+    avatar_updated_at?: number | null;
+  },
+): Promise<PublicUser> {
+  return {
+    id: u.id,
+    username: u.username,
+    nickname: u.nickname || null,
+    avatarUrl: await avatarUrlFor(env, u),
+  };
 }

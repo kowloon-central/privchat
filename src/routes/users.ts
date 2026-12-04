@@ -3,13 +3,14 @@ import type { Env } from "../types";
 import {
   ALLOWED_IMAGE_TYPES,
   MAX_AVATAR_BYTES,
-  avatarUrlFor,
   error,
   hmacVerify,
   id,
   json,
   mediaSigningSecret,
+  readJson,
   now,
+  userDto,
 } from "../utils";
 
 export async function handleUserRoutes(
@@ -26,15 +27,16 @@ export async function handleUserRoutes(
     if (q.length < 2) return error("query must be at least 2 characters");
 
     const rows = await env.DB.prepare(
-      `SELECT id, username, avatar_key, avatar_updated_at FROM users
-       WHERE username LIKE ? AND id != ?
+      `SELECT id, username, nickname, avatar_key, avatar_updated_at FROM users
+       WHERE (username LIKE ? OR nickname LIKE ?) AND id != ?
        ORDER BY username ASC
        LIMIT 20`,
     )
-      .bind(`${q}%`, auth.user.id)
+      .bind(`${q}%`, `${q}%`, auth.user.id)
       .all<{
         id: string;
         username: string;
+        nickname: string | null;
         avatar_key: string | null;
         avatar_updated_at: number | null;
       }>();
@@ -55,11 +57,26 @@ export async function handleUserRoutes(
       results.push({
         id: u.id,
         username: u.username,
-        avatarUrl: await avatarUrlFor(env, u),
+        nickname: u.nickname || null,
+        avatarUrl: await userDto(env, u).then((d) => d.avatarUrl),
         relation: contact?.status || (incoming?.status === "pending" ? "incoming" : null),
       });
     }
     return json({ users: results });
+  }
+
+  if (path === "/api/users/profile" && request.method === "PATCH") {
+    const auth = await requireAuth(request, env);
+    if (auth instanceof Response) return auth;
+    const body = await readJson<{ nickname?: string | null }>(request);
+    if (!body || !("nickname" in body)) return error("nickname required");
+    const nickname = (body.nickname ?? "").toString().replace(/\s+/g, " ").trim();
+    if (nickname.length > 32) return error("nickname must be at most 32 characters");
+    if (/[\u0000-\u001f\u007f<>]/.test(nickname)) return error("nickname contains invalid characters");
+    await env.DB.prepare(`UPDATE users SET nickname = ? WHERE id = ?`)
+      .bind(nickname || null, auth.user.id)
+      .run();
+    return json({ user: { ...auth.user, nickname: nickname || null } });
   }
 
   if (path === "/api/users/avatar" && request.method === "POST") {
@@ -100,15 +117,13 @@ export async function handleUserRoutes(
     if (previous?.avatar_key) await env.MEDIA.delete(previous.avatar_key);
 
     return json({
-      user: {
+      user: await userDto(env, {
         id: auth.user.id,
         username: auth.user.username,
-        avatarUrl: await avatarUrlFor(env, {
-          id: auth.user.id,
-          avatar_key: key,
-          avatar_updated_at: t,
-        }),
-      },
+        nickname: auth.user.nickname,
+        avatar_key: key,
+        avatar_updated_at: t,
+      }),
     });
   }
 
@@ -124,9 +139,7 @@ export async function handleUserRoutes(
       .bind(now(), auth.user.id)
       .run();
     if (previous?.avatar_key) await env.MEDIA.delete(previous.avatar_key);
-    return json({
-      user: { id: auth.user.id, username: auth.user.username, avatarUrl: null },
-    });
+    return json({ user: { ...auth.user, avatarUrl: null } });
   }
 
   const avatarMatch = path.match(/^\/api\/avatars\/([^/]+)$/);

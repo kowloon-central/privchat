@@ -1,6 +1,7 @@
 import { requireAuth } from "../auth";
 import type { Env } from "../types";
-import { error, json } from "../utils";
+import { chatlogBudget, measureChatStorage, runHousekeeping, PRUNE_TARGET_RATIO } from "../housekeeping";
+import { error, json, readJson } from "../utils";
 
 /** Free plan D1 storage allotment (bytes). */
 const D1_FREE_CAPACITY_BYTES = 5 * 1024 * 1024 * 1024;
@@ -180,6 +181,20 @@ export async function handleAdminRoutes(
 
     const bandwidth = await fetchWorkerBandwidth(env, 7);
 
+    const chat = await measureChatStorage(env);
+    const budget = chatlogBudget(env);
+    let lastRun: Record<string, unknown> | null = null;
+    try {
+      lastRun = await env.DB.prepare(
+        `SELECT ran_at AS ranAt, trigger, dry_run AS dryRun, bytes_before AS bytesBefore,
+                bytes_after AS bytesAfter, messages_deleted AS messagesDeleted,
+                media_deleted AS mediaDeleted, orphan_objects_deleted AS orphanObjectsDeleted
+         FROM housekeeping_log ORDER BY ran_at DESC LIMIT 1`,
+      ).first();
+    } catch {
+      lastRun = null;
+    }
+
     return json({
       users: { count: userCount },
       d1: {
@@ -197,6 +212,17 @@ export async function handleAdminRoutes(
         bytesStored: Number(mediaResult?.bytes || 0),
         note: "Sum of media.size_bytes in D1 (R2 object sizes tracked at upload).",
       },
+      chatlog: {
+        estimatedBytes: chat.estimatedBytes,
+        budgetBytes: budget,
+        percentUsed: Math.min(100, (chat.estimatedBytes / budget) * 100),
+        messageCount: chat.messageCount,
+        mediaBytes: chat.mediaBytes,
+        oldestMessageAt: chat.oldestMessageAt,
+        pruneTargetRatio: PRUNE_TARGET_RATIO,
+        schedule: "Daily at 03:17 UTC (Cron Trigger)",
+        lastRun,
+      },
       bandwidth: {
         ...bandwidth,
         note: bandwidth.available
@@ -204,6 +230,17 @@ export async function handleAdminRoutes(
           : bandwidth.reason,
       },
     });
+  }
+
+  if (path === "/api/admin/housekeeping" && request.method === "POST") {
+    const auth = await requireAdmin(request, env);
+    if (auth instanceof Response) return auth;
+    const body = await readJson<{ dryRun?: boolean }>(request);
+    const result = await runHousekeeping(env, {
+      trigger: `admin:${auth.user.username}`,
+      dryRun: body?.dryRun !== false,
+    });
+    return json({ result });
   }
 
   return null;

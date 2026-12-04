@@ -7,7 +7,7 @@ import {
   otherUserId,
 } from "../db";
 import type { Env } from "../types";
-import { avatarUrlFor, error, json, now, readJson } from "../utils";
+import { error, json, now, readJson, userDto } from "../utils";
 
 async function unreadByConversation(env: Env, userId: string): Promise<Map<string, number>> {
   const rows = await env.DB.prepare(
@@ -76,22 +76,17 @@ export async function handleConversationRoutes(
     for (const row of rows.results || []) {
       const peerId = otherUserId(row, auth.user.id);
       const peerRow = await env.DB.prepare(
-        `SELECT id, username, avatar_key, avatar_updated_at FROM users WHERE id = ?`,
+        `SELECT id, username, nickname, avatar_key, avatar_updated_at FROM users WHERE id = ?`,
       )
         .bind(peerId)
         .first<{
           id: string;
           username: string;
+          nickname: string | null;
           avatar_key: string | null;
           avatar_updated_at: number | null;
         }>();
-      const peer = peerRow
-        ? {
-            id: peerRow.id,
-            username: peerRow.username,
-            avatarUrl: await avatarUrlFor(env, peerRow),
-          }
-        : null;
+      const peer = peerRow ? await userDto(env, peerRow) : null;
       const lastMessage = row.last_message_id
         ? await loadMessageDTO(env, row.last_message_id, auth.user.id, url.origin)
         : null;
