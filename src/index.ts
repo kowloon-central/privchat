@@ -3,6 +3,7 @@ import { ChatRoom } from "./chat-room";
 import { runHousekeeping } from "./housekeeping";
 import { handleAdminRoutes } from "./routes/admin";
 import { handleAuthRoutes } from "./routes/auth";
+import { handleCryptoRoutes } from "./routes/crypto";
 import { handleContactRoutes } from "./routes/contacts";
 import { handleConversationRoutes } from "./routes/conversations";
 import { handleMediaRoutes } from "./routes/media";
@@ -90,6 +91,7 @@ export default {
           () => handleConversationRoutes(request, env, url.pathname, url),
           () => handleMessageRoutes(request, env, url.pathname, url),
           () => handleMediaRoutes(request, env, url.pathname, url),
+          () => handleCryptoRoutes(request, env, url.pathname),
         ];
 
         for (const run of handlers) {

@@ -19,6 +19,7 @@ const state = {
   unreadTimer: null,
   inbox: null,
   inboxRetry: null,
+  crypto: { data: null, error: null, loading: false, timer: null },
 };
 
 const BASE_TITLE = "PrivChat";
@@ -294,9 +295,106 @@ async function refreshSidebar() {
   renderSidebar();
 }
 
+const CRYPTO_REFRESH_MS = 60 * 1000;
+
+function fmtUsd(n) {
+  if (n == null) return "–";
+  const abs = Math.abs(n);
+  const digits = abs >= 1000 ? 0 : abs >= 1 ? 2 : abs >= 0.01 ? 4 : 6;
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: abs >= 1 && abs < 1000 ? 2 : 0,
+    maximumFractionDigits: digits,
+  }).format(n);
+}
+
+function fmtCompactUsd(n) {
+  if (n == null) return "–";
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    notation: "compact",
+    maximumFractionDigits: 2,
+  }).format(n);
+}
+
+function renderCrypto(list) {
+  const c = state.crypto;
+  if (!c.data && c.loading) {
+    list.innerHTML = `<div class="crypto-note">Loading prices…</div>`;
+    return;
+  }
+  if (!c.data) {
+    list.innerHTML = `<div class="crypto-note err">${escapeHtml(c.error || "Prices unavailable")}</div>`;
+    return;
+  }
+  const rows = c.data.coins
+    .map((coin) => {
+      const ch = coin.change24hPct;
+      const cls = ch == null ? "" : ch >= 0 ? "up" : "down";
+      const chTxt = ch == null ? "–" : `${ch >= 0 ? "+" : ""}${ch.toFixed(2)}%`;
+      const img = coin.image
+        ? `<img src="${escapeHtml(coin.image)}" alt="" loading="lazy" referrerpolicy="no-referrer" />`
+        : "";
+      return `
+        <div class="crypto-row">
+          <div class="crypto-rank">${coin.rank}</div>
+          <div class="crypto-icon">${img}</div>
+          <div class="crypto-meta">
+            <div class="crypto-name">${escapeHtml(coin.name)}</div>
+            <div class="crypto-sub">${escapeHtml(coin.symbol)} · MCap ${fmtCompactUsd(coin.marketCapUsd)}</div>
+          </div>
+          <div class="crypto-price">
+            <div class="crypto-usd">${fmtUsd(coin.priceUsd)}</div>
+            <div class="crypto-change ${cls}">${chTxt}</div>
+          </div>
+        </div>`;
+    })
+    .join("");
+  const when = new Date(c.data.fetchedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const warn = c.error ? ` · <span class="err">${escapeHtml(c.error)}</span>` : c.data.stale ? " · stale" : "";
+  list.innerHTML = `
+    <div class="section-title">Top 20 by market cap (USD)</div>
+    ${rows}
+    <div class="crypto-note">Data: CoinGecko · updated ${when}${warn}</div>`;
+}
+
+async function loadCrypto() {
+  const c = state.crypto;
+  if (c.loading) return;
+  c.loading = true;
+  if (state.mode === "crypto") renderSidebar();
+  try {
+    c.data = await api("/api/crypto/top");
+    c.error = null;
+  } catch (err) {
+    c.error = err.message;
+  } finally {
+    c.loading = false;
+    if (state.mode === "crypto") renderSidebar();
+  }
+}
+
+function setSidebarMode(mode) {
+  state.mode = mode;
+  clearInterval(state.crypto.timer);
+  state.crypto.timer = null;
+  $("crypto-btn").classList.toggle("active", mode === "crypto");
+  if (mode === "crypto") {
+    loadCrypto();
+    state.crypto.timer = setInterval(loadCrypto, CRYPTO_REFRESH_MS);
+  }
+}
+
 function renderSidebar() {
   const list = $("sidebar-list");
   list.innerHTML = "";
+
+  if (state.mode === "crypto") {
+    renderCrypto(list);
+    return;
+  }
 
   if (state.mode === "search") {
     list.insertAdjacentHTML("beforeend", `<div class="section-title">Users</div>`);
@@ -314,7 +412,7 @@ function renderSidebar() {
         e.stopPropagation();
         await api("/api/contacts/request", { method: "POST", body: { userId: u.id } });
         await refreshSidebar();
-        state.mode = "contacts";
+        setSidebarMode("contacts");
         renderSidebar();
       });
       list.appendChild(el);
@@ -799,6 +897,8 @@ $("logout-btn").addEventListener("click", async () => {
   state.ws?.close();
   state.activeConversationId = null;
   stopUnreadPolling();
+  setSidebarMode("chats");
+  state.crypto.data = null;
   showAuth();
 });
 
@@ -1044,11 +1144,19 @@ $("password-form").addEventListener("submit", async (e) => {
 });
 
 $("refresh-btn").addEventListener("click", () => {
-  state.mode = "chats";
+  setSidebarMode("chats");
   refreshSidebar();
 });
 $("show-contacts-btn").addEventListener("click", () => {
-  state.mode = "contacts";
+  setSidebarMode("contacts");
+  renderSidebar();
+});
+$("crypto-btn").addEventListener("click", () => {
+  if (state.mode === "crypto") {
+    loadCrypto();
+    return;
+  }
+  setSidebarMode("crypto");
   renderSidebar();
 });
 
@@ -1058,14 +1166,14 @@ $("user-search").addEventListener("input", () => {
   searchTimer = setTimeout(async () => {
     const q = $("user-search").value.trim();
     if (q.length < 2) {
-      state.mode = "chats";
+      setSidebarMode("chats");
       renderSidebar();
       return;
     }
     try {
       const data = await api(`/api/users/search?q=${encodeURIComponent(q)}`);
       state.searchUsers = data.users || [];
-      state.mode = "search";
+      setSidebarMode("search");
       renderSidebar();
     } catch (err) {
       console.error(err);
