@@ -150,9 +150,22 @@ async function fetchFromCoinLore(): Promise<CryptoPayload> {
   };
 }
 
-async function fetchTop20(env: Env): Promise<CryptoPayload> {
+async function fetchCoinGeckoWithRetry(env: Env, tries: number): Promise<CryptoPayload> {
+  let lastErr: unknown;
+  for (let i = 0; i < tries; i++) {
+    if (i > 0) await new Promise((r) => setTimeout(r, 3000 * i));
+    try {
+      return await fetchFromCoinGecko(env);
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr;
+}
+
+async function fetchTop20(env: Env, cgTries: number): Promise<CryptoPayload> {
   const providers: Array<[string, () => Promise<CryptoPayload>]> = [
-    ["CoinGecko", () => fetchFromCoinGecko(env)],
+    ["CoinGecko", () => fetchCoinGeckoWithRetry(env, cgTries)],
     ["CoinPaprika", fetchFromPaprika],
     ["CoinLore", fetchFromCoinLore],
   ];
@@ -248,7 +261,7 @@ export async function refreshCryptoPrices(
   const attemptAt = Date.now();
   const prev = await readRow<CryptoStatus>(env, STATUS_KEY).catch(() => null);
   try {
-    const payload = await fetchTop20(env);
+    const payload = await fetchTop20(env, trigger === "bootstrap" ? 1 : 3);
     await mirrorIcons(env, payload);
     await writeRow(env, CACHE_KEY, payload, payload.fetchedAt);
     await writeRow(
