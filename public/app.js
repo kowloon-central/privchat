@@ -1008,6 +1008,7 @@ $("account-modal").addEventListener("click", (e) => {
 });
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
+  closeMenu();
   if (!$("account-modal").classList.contains("hidden")) closeAccountModal();
   if (!$("admin-modal").classList.contains("hidden")) closeAdminModal();
 });
