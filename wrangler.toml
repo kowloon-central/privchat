@@ -34,8 +34,9 @@ new_sqlite_classes = ["ChatRoom"]
 # SESSION_TTL_DAYS = "30"
 
 [triggers]
-# Daily chat-log housekeeping (03:17 UTC)
-crons = ["17 3 * * *"]
+# 17 3 * * *  : daily chat-log housekeeping (03:17 UTC)
+# */15 * * * * : refresh cached top-20 crypto prices (Worker egress only)
+crons = ["17 3 * * *", "*/15 * * * *"]
 
 [vars]
 SESSION_TTL_DAYS = "30"

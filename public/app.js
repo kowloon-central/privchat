@@ -295,7 +295,7 @@ async function refreshSidebar() {
   renderSidebar();
 }
 
-const CRYPTO_REFRESH_MS = 60 * 1000;
+const CRYPTO_REFRESH_MS = 5 * 60 * 1000;
 
 function fmtUsd(n) {
   if (n == null) return "–";
@@ -335,7 +335,7 @@ function renderCrypto(list) {
       const cls = ch == null ? "" : ch >= 0 ? "up" : "down";
       const chTxt = ch == null ? "–" : `${ch >= 0 ? "+" : ""}${ch.toFixed(2)}%`;
       const img = coin.image
-        ? `<img src="${escapeHtml(coin.image)}" alt="" loading="lazy" referrerpolicy="no-referrer" />`
+        ? `<img src="${escapeHtml(coin.image)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()" />`
         : "";
       return `
         <div class="crypto-row">
@@ -352,12 +352,23 @@ function renderCrypto(list) {
         </div>`;
     })
     .join("");
-  const when = new Date(c.data.fetchedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  const warn = c.error ? ` · <span class="err">${escapeHtml(c.error)}</span>` : c.data.stale ? " · stale" : "";
+  const at = new Date(c.data.fetchedAt);
+  const sameDay = at.toDateString() === new Date().toDateString();
+  const when =
+    (sameDay ? "" : at.toLocaleDateString([], { month: "short", day: "numeric" }) + " ") +
+    at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const mins = Math.max(0, Math.round((Date.now() - c.data.fetchedAt) / 60000));
+  const interval = c.data.refreshIntervalMinutes || 15;
+  const warn = c.error
+    ? `<div class="crypto-note err">${escapeHtml(c.error)}</div>`
+    : c.data.stale
+      ? `<div class="crypto-note err">Feed looks delayed (expected every ~${interval} min). Showing last good data.</div>`
+      : "";
   list.innerHTML = `
     <div class="section-title">Top 20 by market cap (USD)</div>
     ${rows}
-    <div class="crypto-note">Data: CoinGecko · updated ${when}${warn}</div>`;
+    <div class="crypto-note">Last updated <b>${when}</b> (${mins} min ago) · refreshes every ~${interval} min · source: ${escapeHtml(c.data.source || "CoinGecko")}, served by PrivChat</div>
+    ${warn}`;
 }
 
 async function loadCrypto() {

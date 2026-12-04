@@ -18,6 +18,8 @@ export interface Env {
   CF_WORKER_NAME?: string;
   /** Max estimated chat-log storage (bytes) enforced by the daily housekeeping cron. */
   CHATLOG_MAX_BYTES?: string;
+  /** Optional free CoinGecko Demo API key (wrangler secret put COINGECKO_API_KEY). */
+  COINGECKO_API_KEY?: string;
 }
 
 export type ContactStatus = "pending" | "accepted" | "blocked";
