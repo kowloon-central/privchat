@@ -1,5 +1,9 @@
+import { userIdForToken } from "./auth";
 import { ChatRoom } from "./chat-room";
+import { runHousekeeping } from "./housekeeping";
+import { handleAdminRoutes } from "./routes/admin";
 import { handleAuthRoutes } from "./routes/auth";
+import { handleCryptoRoutes } from "./routes/crypto";
 import { handleContactRoutes } from "./routes/contacts";
 import { handleConversationRoutes } from "./routes/conversations";
 import { handleMediaRoutes } from "./routes/media";
@@ -9,6 +13,7 @@ import type { Env } from "./types";
 import { error, json } from "./utils";
 
 export { ChatRoom };
+
 
 function corsHeaders(request: Request): HeadersInit {
   const origin = request.headers.get("Origin") || "*";
@@ -33,6 +38,18 @@ function withCors(response: Response, request: Request): Response {
 }
 
 export default {
+  async scheduled(
+    controller: ScheduledController,
+    env: Env,
+    ctx: ExecutionContext,
+  ): Promise<void> {
+    ctx.waitUntil(
+      runHousekeeping(env, { trigger: `cron:${controller.cron}` }).catch((err) => {
+        console.error("[housekeeping] failed", err);
+      }),
+    );
+  },
+
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
 
@@ -42,6 +59,15 @@ export default {
 
     // WebSocket upgrade → Durable Object
     if (url.pathname === "/ws" || url.pathname.startsWith("/ws/")) {
+      if (url.searchParams.get("inbox") === "1") {
+        const token = url.searchParams.get("token") || "";
+        const userId = token ? await userIdForToken(env, token) : null;
+        if (!userId) return new Response("Unauthorized", { status: 401 });
+        const stub = env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(`inbox:${userId}`));
+        const doUrl = new URL("https://do/inbox");
+        doUrl.searchParams.set("userId", userId);
+        return stub.fetch(doUrl.toString(), request);
+      }
       const conversationId =
         url.searchParams.get("conversationId") ||
         url.pathname.replace(/^\/ws\/?/, "").split("/")[0];
@@ -60,11 +86,13 @@ export default {
       try {
         const handlers = [
           () => handleAuthRoutes(request, env, url.pathname),
+          () => handleAdminRoutes(request, env, url.pathname),
           () => handleUserRoutes(request, env, url.pathname, url),
           () => handleContactRoutes(request, env, url.pathname),
           () => handleConversationRoutes(request, env, url.pathname, url),
           () => handleMessageRoutes(request, env, url.pathname, url),
           () => handleMediaRoutes(request, env, url.pathname, url),
+          () => handleCryptoRoutes(request, env, url.pathname),
         ];
 
         for (const run of handlers) {

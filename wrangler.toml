@@ -6,11 +6,13 @@ compatibility_flags = ["nodejs_compat"]
 [assets]
 directory = "./public"
 binding = "ASSETS"
+# Ensure API + WS hit the Worker (default is asset-first; missing assets can 1042 on workers.dev)
+run_worker_first = ["/api/*", "/ws", "/ws/*"]
 
 [[d1_databases]]
 binding = "DB"
 database_name = "privchat"
-database_id = "local-dev-placeholder"
+database_id = "e727f5a1-15e7-4b66-855d-4c9332b08f1b"
 migrations_dir = "migrations"
 
 [[r2_buckets]]
@@ -24,14 +26,25 @@ bindings = [
 
 [[migrations]]
 tag = "v1"
-new_classes = ["ChatRoom"]
+new_sqlite_classes = ["ChatRoom"]
 
 # Set via: wrangler secret put SESSION_SECRET
 # and wrangler secret put MEDIA_SIGNING_SECRET
 # [vars]
 # SESSION_TTL_DAYS = "30"
 
+[triggers]
+# Daily chat-log housekeeping (03:17 UTC). Crypto prices refresh on-demand (1h cache).
+crons = ["17 3 * * *"]
+
 [vars]
 SESSION_TTL_DAYS = "30"
 MEDIA_URL_TTL_SECONDS = "300"
 MAX_IMAGE_BYTES = "5242880"
+# Estimated chat-log storage budget enforced by the daily cron (50 MB)
+CHATLOG_MAX_BYTES = "52428800"
+# Comma-separated usernames for /api/admin/*
+ADMIN_USERNAMES = "patrick"
+CF_ACCOUNT_ID = "1d5e6aa7ecc25ad22fd59765edd0d9a5"
+CF_WORKER_NAME = "privchat"
+# Optional secret for bandwidth: wrangler secret put CF_API_TOKEN

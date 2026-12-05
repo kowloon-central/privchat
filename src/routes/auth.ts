@@ -1,4 +1,5 @@
 import { createSession, hashPassword, publicUser, requireAuth, verifyPassword } from "../auth";
+import { isAdminUsername } from "./admin";
 import type { Env, UserRow } from "../types";
 import { clearSessionCookie, error, id, json, now, readJson, sessionCookie } from "../utils";
 
@@ -50,7 +51,7 @@ export async function handleAuthRoutes(
     const maxAge = Math.floor((session.expiresAt - t) / 1000);
     return json(
       {
-        user: { id: userId, username },
+        user: { id: userId, username, nickname: null, avatarUrl: null },
         token: session.token,
         expiresAt: session.expiresAt,
       },
@@ -85,7 +86,7 @@ export async function handleAuthRoutes(
     const maxAge = Math.floor((session.expiresAt - now()) / 1000);
     return json(
       {
-        user: publicUser(user),
+        user: await publicUser(env, user),
         token: session.token,
         expiresAt: session.expiresAt,
       },
@@ -113,6 +114,7 @@ export async function handleAuthRoutes(
       .all();
     return json({
       user: auth.user,
+      isAdmin: isAdminUsername(env, auth.user.username),
       sessions: (sessions.results || []).map((s) => ({
         id: (s as { id: string }).id,
         deviceName: (s as { device_name: string | null }).device_name,
@@ -122,6 +124,41 @@ export async function handleAuthRoutes(
         current: (s as { id: string }).id === auth.session.id,
       })),
     });
+  }
+
+  if (path === "/api/auth/password" && request.method === "POST") {
+    const auth = await requireAuth(request, env);
+    if (auth instanceof Response) return auth;
+
+    const body = await readJson<{
+      currentPassword?: string;
+      newPassword?: string;
+    }>(request);
+    if (!body?.currentPassword || !body?.newPassword) {
+      return error("currentPassword and newPassword required");
+    }
+    if (body.newPassword.length < 8) {
+      return error("password must be at least 8 characters");
+    }
+    if (body.newPassword === body.currentPassword) {
+      return error("new password must be different");
+    }
+
+    const user = await env.DB.prepare(`SELECT * FROM users WHERE id = ?`)
+      .bind(auth.user.id)
+      .first<UserRow>();
+    if (!user) return error("Unauthorized", 401);
+
+    if (!(await verifyPassword(body.currentPassword, user.password_salt, user.password_hash))) {
+      return error("current password is incorrect", 401);
+    }
+
+    const { hash, salt } = await hashPassword(body.newPassword);
+    await env.DB.prepare(`UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?`)
+      .bind(hash, salt, user.id)
+      .run();
+
+    return json({ ok: true });
   }
 
   return null;
