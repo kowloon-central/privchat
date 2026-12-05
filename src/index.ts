@@ -3,7 +3,7 @@ import { ChatRoom } from "./chat-room";
 import { runHousekeeping } from "./housekeeping";
 import { handleAdminRoutes } from "./routes/admin";
 import { handleAuthRoutes } from "./routes/auth";
-import { handleCryptoRoutes, refreshCryptoPrices } from "./routes/crypto";
+import { handleCryptoRoutes } from "./routes/crypto";
 import { handleContactRoutes } from "./routes/contacts";
 import { handleConversationRoutes } from "./routes/conversations";
 import { handleMediaRoutes } from "./routes/media";
@@ -14,7 +14,6 @@ import { error, json } from "./utils";
 
 export { ChatRoom };
 
-const CRYPTO_CRON = "*/15 * * * *";
 
 function corsHeaders(request: Request): HeadersInit {
   const origin = request.headers.get("Origin") || "*";
@@ -44,10 +43,6 @@ export default {
     env: Env,
     ctx: ExecutionContext,
   ): Promise<void> {
-    if (controller.cron === CRYPTO_CRON) {
-      ctx.waitUntil(refreshCryptoPrices(env, `cron:${controller.cron}`));
-      return;
-    }
     ctx.waitUntil(
       runHousekeeping(env, { trigger: `cron:${controller.cron}` }).catch((err) => {
         console.error("[housekeeping] failed", err);

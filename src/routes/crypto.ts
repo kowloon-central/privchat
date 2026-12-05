@@ -2,10 +2,46 @@ import { requireAuth } from "../auth";
 import type { Env } from "../types";
 import { error, json } from "../utils";
 
-const COINGECKO_URL =
-  "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=20&page=1&sparkline=false&price_change_percentage=24h";
-const COINLORE_URL = "https://api.coinlore.net/api/tickers/?start=0&limit=20";
+/** Prefer live market-cap ranking (CoinPaprika). Binance Vision is the price fallback. */
 const PAPRIKA_URL = "https://api.coinpaprika.com/v1/tickers?quotes=USD&limit=20";
+const BINANCE_VISION_24HR = "https://data-api.binance.vision/api/v3/ticker/24hr";
+
+/** Cache TTL for Worker-side price snapshot (on-demand refresh when older). */
+export const CRYPTO_CACHE_TTL_MS = 60 * 60 * 1000;
+export const CRYPTO_REFRESH_MINUTES = 60;
+const STALE_AFTER_MS = 3 * CRYPTO_CACHE_TTL_MS;
+const BOOTSTRAP_MIN_GAP_MS = 60 * 1000;
+const CACHE_KEY = "crypto-top20";
+const STATUS_KEY = "crypto-status";
+const ICON_PREFIX = "crypto-icons/";
+const MAX_ICON_BYTES = 200 * 1024;
+
+/**
+ * Curated market-cap order used when falling back to Binance Vision
+ * (Vision has live prices/volume but not market-cap ranks).
+ */
+const BINANCE_TOP20: Array<{ id: string; name: string; symbol: string; pair: string }> = [
+  { id: "bitcoin", name: "Bitcoin", symbol: "BTC", pair: "BTCUSDT" },
+  { id: "ethereum", name: "Ethereum", symbol: "ETH", pair: "ETHUSDT" },
+  { id: "tether", name: "Tether", symbol: "USDT", pair: "USDCUSDT" }, // price ≈ 1 via USDC/USDT
+  { id: "binancecoin", name: "BNB", symbol: "BNB", pair: "BNBUSDT" },
+  { id: "ripple", name: "XRP", symbol: "XRP", pair: "XRPUSDT" },
+  { id: "solana", name: "Solana", symbol: "SOL", pair: "SOLUSDT" },
+  { id: "usd-coin", name: "USDC", symbol: "USDC", pair: "USDCUSDT" },
+  { id: "dogecoin", name: "Dogecoin", symbol: "DOGE", pair: "DOGEUSDT" },
+  { id: "tron", name: "TRON", symbol: "TRX", pair: "TRXUSDT" },
+  { id: "cardano", name: "Cardano", symbol: "ADA", pair: "ADAUSDT" },
+  { id: "chainlink", name: "Chainlink", symbol: "LINK", pair: "LINKUSDT" },
+  { id: "avalanche-2", name: "Avalanche", symbol: "AVAX", pair: "AVAXUSDT" },
+  { id: "stellar", name: "Stellar", symbol: "XLM", pair: "XLMUSDT" },
+  { id: "bitcoin-cash", name: "Bitcoin Cash", symbol: "BCH", pair: "BCHUSDT" },
+  { id: "sui", name: "Sui", symbol: "SUI", pair: "SUIUSDT" },
+  { id: "litecoin", name: "Litecoin", symbol: "LTC", pair: "LTCUSDT" },
+  { id: "toncoin", name: "Toncoin", symbol: "TON", pair: "TONUSDT" },
+  { id: "shiba-inu", name: "Shiba Inu", symbol: "SHIB", pair: "SHIBUSDT" },
+  { id: "polkadot", name: "Polkadot", symbol: "DOT", pair: "DOTUSDT" },
+  { id: "uniswap", name: "Uniswap", symbol: "UNI", pair: "UNIUSDT" },
+];
 
 export interface CryptoCoin {
   id: string;
@@ -25,46 +61,10 @@ interface CryptoPayload {
   source: string;
 }
 
-interface CoinGeckoMarket {
-  id: string;
-  symbol: string;
-  name: string;
-  image?: string;
-  current_price?: number | null;
-  market_cap?: number | null;
-  market_cap_rank?: number | null;
-  total_volume?: number | null;
-  price_change_percentage_24h?: number | null;
-}
-
-async function fetchFromCoinGecko(env: Env): Promise<CryptoPayload> {
-  const headers: Record<string, string> = {
-    accept: "application/json",
-    "user-agent": "privchat-worker/1.0",
-  };
-  if (env.COINGECKO_API_KEY) headers["x-cg-demo-api-key"] = env.COINGECKO_API_KEY;
-  const res = await fetch(COINGECKO_URL, { headers });
-  if (!res.ok) {
-    const snippet = (await res.text().catch(() => "")).slice(0, 200);
-    throw new Error(`CoinGecko HTTP ${res.status} ${snippet}`);
-  }
-  const rows = (await res.json()) as CoinGeckoMarket[];
-  if (!Array.isArray(rows)) throw new Error("unexpected CoinGecko response");
-  return {
-    fetchedAt: Date.now(),
-    source: "CoinGecko",
-    coins: rows.slice(0, 20).map((r, i) => ({
-      id: r.id,
-      rank: r.market_cap_rank ?? i + 1,
-      name: r.name,
-      symbol: String(r.symbol || "").toUpperCase(),
-      image: r.image || null,
-      priceUsd: r.current_price ?? null,
-      change24hPct: r.price_change_percentage_24h ?? null,
-      marketCapUsd: r.market_cap ?? null,
-      volume24hUsd: r.total_volume ?? null,
-    })),
-  };
+interface CryptoStatus {
+  lastAttemptAt: number;
+  lastError: string | null;
+  lastSource: string | null;
 }
 
 interface PaprikaTicker {
@@ -82,117 +82,11 @@ interface PaprikaTicker {
   };
 }
 
-async function fetchFromPaprika(): Promise<CryptoPayload> {
-  const res = await fetch(PAPRIKA_URL, {
-    headers: { accept: "application/json", "user-agent": "privchat-worker/1.0" },
-  });
-  if (!res.ok) throw new Error(`CoinPaprika HTTP ${res.status}`);
-  const rows = (await res.json()) as PaprikaTicker[];
-  if (!Array.isArray(rows)) throw new Error("unexpected CoinPaprika response");
-  return {
-    fetchedAt: Date.now(),
-    source: "CoinPaprika",
-    coins: rows
-      .sort((a, b) => a.rank - b.rank)
-      .slice(0, 20)
-      .map((r) => ({
-        id: r.id,
-        rank: r.rank,
-        name: r.name,
-        symbol: r.symbol,
-        image: `https://static.coinpaprika.com/coin/${r.id}/logo.png`,
-        priceUsd: r.quotes?.USD?.price ?? null,
-        change24hPct: r.quotes?.USD?.percent_change_24h ?? null,
-        marketCapUsd: r.quotes?.USD?.market_cap ?? null,
-        volume24hUsd: r.quotes?.USD?.volume_24h ?? null,
-      })),
-  };
-}
-
-interface CoinLoreTicker {
-  id: string;
+interface BinanceTicker {
   symbol: string;
-  name: string;
-  nameid: string;
-  rank: number;
-  price_usd: string;
-  percent_change_24h: string;
-  market_cap_usd: string;
-  volume24: number;
-}
-
-async function fetchFromCoinLore(): Promise<CryptoPayload> {
-  const res = await fetch(COINLORE_URL, {
-    headers: { accept: "application/json", "user-agent": "privchat-worker/1.0" },
-  });
-  if (!res.ok) throw new Error(`CoinLore HTTP ${res.status}`);
-  const body = (await res.json()) as { data?: CoinLoreTicker[] };
-  const rows = body.data;
-  if (!Array.isArray(rows)) throw new Error("unexpected CoinLore response");
-  const num = (v: string | number | undefined) => {
-    const n = Number(v);
-    return Number.isFinite(n) ? n : null;
-  };
-  return {
-    fetchedAt: Date.now(),
-    source: "CoinLore",
-    coins: rows.slice(0, 20).map((r) => ({
-      id: r.nameid,
-      rank: r.rank,
-      name: r.name,
-      symbol: String(r.symbol).toUpperCase(),
-      image: `https://assets.coincap.io/assets/icons/${String(r.symbol).toLowerCase()}@2x.png`,
-      priceUsd: num(r.price_usd),
-      change24hPct: num(r.percent_change_24h),
-      marketCapUsd: num(r.market_cap_usd),
-      volume24hUsd: num(r.volume24),
-    })),
-  };
-}
-
-async function fetchCoinGeckoWithRetry(env: Env, tries: number): Promise<CryptoPayload> {
-  let lastErr: unknown;
-  for (let i = 0; i < tries; i++) {
-    if (i > 0) await new Promise((r) => setTimeout(r, 3000 * i));
-    try {
-      return await fetchFromCoinGecko(env);
-    } catch (err) {
-      lastErr = err;
-    }
-  }
-  throw lastErr;
-}
-
-async function fetchTop20(env: Env, cgTries: number): Promise<CryptoPayload> {
-  const providers: Array<[string, () => Promise<CryptoPayload>]> = [
-    ["CoinGecko", () => fetchCoinGeckoWithRetry(env, cgTries)],
-    ["CoinPaprika", fetchFromPaprika],
-    ["CoinLore", fetchFromCoinLore],
-  ];
-  const failures: string[] = [];
-  for (const [name, run] of providers) {
-    try {
-      return await run();
-    } catch (err) {
-      failures.push(`${name}: ${String(err)}`);
-      console.warn(`[crypto] ${name} failed:`, String(err));
-    }
-  }
-  throw new Error(failures.join(" | "));
-}
-
-const CACHE_KEY = "crypto-top20";
-const STATUS_KEY = "crypto-status";
-const ICON_PREFIX = "crypto-icons/";
-const MAX_ICON_BYTES = 200 * 1024;
-export const CRYPTO_REFRESH_MINUTES = 15;
-const STALE_AFTER_MS = 3 * CRYPTO_REFRESH_MINUTES * 60 * 1000;
-const BOOTSTRAP_MIN_GAP_MS = 60 * 1000;
-
-interface CryptoStatus {
-  lastAttemptAt: number;
-  lastError: string | null;
-  lastSource: string | null;
+  lastPrice: string;
+  priceChangePercent: string;
+  quoteVolume: string;
 }
 
 async function readRow<T>(env: Env, key: string): Promise<{ value: T; fetchedAt: number } | null> {
@@ -229,6 +123,7 @@ async function mirrorIcons(env: Env, payload: CryptoPayload): Promise<void> {
     await env.MEDIA.delete(unused);
     for (const k of unused) have.delete(k);
   }
+
   await Promise.all(
     payload.coins.map(async (coin) => {
       const key = iconKey(coin.id);
@@ -253,7 +148,107 @@ async function mirrorIcons(env: Env, payload: CryptoPayload): Promise<void> {
   );
 }
 
-/** Pull top-20 prices from upstream (Worker egress only) into D1 + R2. Called by the 15-minute cron. */
+async function fetchFromPaprika(): Promise<CryptoPayload> {
+  const res = await fetch(PAPRIKA_URL, {
+    headers: { accept: "application/json", "user-agent": "privchat-worker/1.0" },
+  });
+  if (!res.ok) {
+    const snippet = (await res.text().catch(() => "")).slice(0, 200);
+    throw new Error(`CoinPaprika HTTP ${res.status} ${snippet}`);
+  }
+  const rows = (await res.json()) as PaprikaTicker[];
+  if (!Array.isArray(rows)) throw new Error("unexpected CoinPaprika response");
+  return {
+    fetchedAt: Date.now(),
+    source: "CoinPaprika",
+    coins: rows
+      .sort((a, b) => a.rank - b.rank)
+      .slice(0, 20)
+      .map((r) => ({
+        id: r.id,
+        rank: r.rank,
+        name: r.name,
+        symbol: r.symbol,
+        image: `https://static.coinpaprika.com/coin/${r.id}/logo.png`,
+        priceUsd: r.quotes?.USD?.price ?? null,
+        change24hPct: r.quotes?.USD?.percent_change_24h ?? null,
+        marketCapUsd: r.quotes?.USD?.market_cap ?? null,
+        volume24hUsd: r.quotes?.USD?.volume_24h ?? null,
+      })),
+  };
+}
+
+async function fetchFromBinanceVision(): Promise<CryptoPayload> {
+  const res = await fetch(BINANCE_VISION_24HR, {
+    headers: { accept: "application/json", "user-agent": "privchat-worker/1.0" },
+  });
+  if (!res.ok) {
+    const snippet = (await res.text().catch(() => "")).slice(0, 200);
+    throw new Error(`Binance Vision HTTP ${res.status} ${snippet}`);
+  }
+  const rows = (await res.json()) as BinanceTicker[];
+  if (!Array.isArray(rows)) throw new Error("unexpected Binance Vision response");
+  const bySymbol = new Map(rows.map((r) => [r.symbol, r]));
+  const coins: CryptoCoin[] = [];
+  for (let i = 0; i < BINANCE_TOP20.length; i++) {
+    const meta = BINANCE_TOP20[i];
+    if (meta.symbol === "USDT") {
+      coins.push({
+        id: meta.id,
+        rank: i + 1,
+        name: meta.name,
+        symbol: meta.symbol,
+        image: null,
+        priceUsd: 1,
+        change24hPct: 0,
+        marketCapUsd: null,
+        volume24hUsd: null,
+      });
+      continue;
+    }
+    const t = bySymbol.get(meta.pair);
+    if (!t) continue;
+    const price = Number(t.lastPrice);
+    const change = Number(t.priceChangePercent);
+    const vol = Number(t.quoteVolume);
+    coins.push({
+      id: meta.id,
+      rank: i + 1,
+      name: meta.name,
+      symbol: meta.symbol,
+      image: null,
+      priceUsd: Number.isFinite(price) ? price : null,
+      change24hPct: Number.isFinite(change) ? change : null,
+      marketCapUsd: null,
+      volume24hUsd: Number.isFinite(vol) ? vol : null,
+    });
+  }
+  if (coins.length < 10) throw new Error("Binance Vision returned too few known pairs");
+  return {
+    fetchedAt: Date.now(),
+    source: "Binance Vision",
+    coins,
+  };
+}
+
+async function fetchTop20(): Promise<CryptoPayload> {
+  const providers: Array<[string, () => Promise<CryptoPayload>]> = [
+    ["CoinPaprika", fetchFromPaprika],
+    ["Binance Vision", fetchFromBinanceVision],
+  ];
+  const failures: string[] = [];
+  for (const [name, run] of providers) {
+    try {
+      return await run();
+    } catch (err) {
+      failures.push(`${name}: ${String(err)}`);
+      console.warn(`[crypto] ${name} failed:`, String(err));
+    }
+  }
+  throw new Error(failures.join(" | "));
+}
+
+/** Pull top-20 prices into D1 (+ mirror icons to R2). Called on-demand when cache is older than 1h. */
 export async function refreshCryptoPrices(
   env: Env,
   trigger: string,
@@ -261,7 +256,7 @@ export async function refreshCryptoPrices(
   const attemptAt = Date.now();
   const prev = await readRow<CryptoStatus>(env, STATUS_KEY).catch(() => null);
   try {
-    const payload = await fetchTop20(env, trigger === "bootstrap" ? 1 : 3);
+    const payload = await fetchTop20();
     await mirrorIcons(env, payload);
     await writeRow(env, CACHE_KEY, payload, payload.fetchedAt);
     await writeRow(
@@ -270,7 +265,10 @@ export async function refreshCryptoPrices(
       { lastAttemptAt: attemptAt, lastError: null, lastSource: payload.source } satisfies CryptoStatus,
       attemptAt,
     );
-    console.log("[crypto] refreshed", JSON.stringify({ trigger, source: payload.source, coins: payload.coins.length }));
+    console.log(
+      "[crypto] refreshed",
+      JSON.stringify({ trigger, source: payload.source, coins: payload.coins.length }),
+    );
     return { ok: true, source: payload.source };
   } catch (err) {
     const message = String(err).slice(0, 500);
@@ -314,10 +312,13 @@ export async function handleCryptoRoutes(
 
   let cached = await readRow<CryptoPayload>(env, CACHE_KEY).catch(() => null);
   let status = await readRow<CryptoStatus>(env, STATUS_KEY).catch(() => null);
+  const age = cached ? Date.now() - cached.value.fetchedAt : Infinity;
+  const needsRefresh = !cached || age >= CRYPTO_CACHE_TTL_MS;
+  const canAttempt =
+    !status || Date.now() - status.value.lastAttemptAt > BOOTSTRAP_MIN_GAP_MS;
 
-  // First-ever request before the cron has run: fill once from the Worker, never from the client.
-  if (!cached && (!status || Date.now() - status.value.lastAttemptAt > BOOTSTRAP_MIN_GAP_MS)) {
-    await refreshCryptoPrices(env, "bootstrap");
+  if (needsRefresh && canAttempt) {
+    await refreshCryptoPrices(env, cached ? "on-demand:stale" : "on-demand:empty");
     cached = await readRow<CryptoPayload>(env, CACHE_KEY).catch(() => null);
     status = await readRow<CryptoStatus>(env, STATUS_KEY).catch(() => null);
   }
