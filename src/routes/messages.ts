@@ -22,6 +22,19 @@ async function broadcast(
   });
 }
 
+export async function notifyInbox(env: Env, userId: string, payload: unknown): Promise<void> {
+  try {
+    const stub = env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(`inbox:${userId}`));
+    await stub.fetch("https://do/broadcast", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    // best effort
+  }
+}
+
 export async function handleMessageRoutes(
   request: Request,
   env: Env,
@@ -95,6 +108,7 @@ export async function handleMessageRoutes(
 
     const dto = await loadMessageDTO(env, messageId, auth.user.id, url.origin);
     await broadcast(env, body.conversationId, { type: "message", message: dto });
+    await notifyInbox(env, peerId, { type: "inbox", reason: "message", conversationId: body.conversationId });
     return json({ message: dto }, 201);
   }
 
@@ -138,8 +152,6 @@ export async function handleMessageRoutes(
     const auth = await requireAuth(request, env);
     if (auth instanceof Response) return auth;
     const messageId = editMatch[1];
-    const scope = new URL(request.url).searchParams.get("scope") || "me";
-
     const msg = await env.DB.prepare(`SELECT * FROM messages WHERE id = ?`)
       .bind(messageId)
       .first<{ id: string; conversation_id: string; sender_id: string }>();
@@ -148,38 +160,33 @@ export async function handleMessageRoutes(
     const conv = await getConversationForUser(env, msg.conversation_id, auth.user.id);
     if (!conv) return error("forbidden", 403);
 
-    if (scope === "everyone") {
-      if (msg.sender_id !== auth.user.id) return error("only sender can delete for everyone", 403);
-      await env.DB.prepare(
-        `UPDATE messages SET deleted_for_everyone = 1, body = NULL WHERE id = ?`,
-      )
-        .bind(messageId)
-        .run();
-      try {
-        await env.DB.prepare(`DELETE FROM messages_fts WHERE message_id = ?`).bind(messageId).run();
-      } catch {
-        // ignore
-      }
-      await broadcast(env, msg.conversation_id, {
-        type: "message_deleted",
-        messageId,
-        forEveryone: true,
-      });
-      return json({ ok: true, scope: "everyone" });
+    if (msg.sender_id !== auth.user.id) {
+      return error("you can only delete your own messages", 403);
     }
 
+    const mediaRows = await env.DB.prepare(`SELECT id, r2_key FROM media WHERE message_id = ?`)
+      .bind(messageId)
+      .all<{ id: string; r2_key: string }>();
     await env.DB.prepare(
-      `INSERT OR IGNORE INTO message_hides (message_id, user_id, created_at) VALUES (?, ?, ?)`,
+      `UPDATE messages SET deleted_for_everyone = 1, body = NULL WHERE id = ?`,
     )
-      .bind(messageId, auth.user.id, now())
+      .bind(messageId)
       .run();
+    for (const m of mediaRows.results || []) {
+      await env.MEDIA.delete(m.r2_key);
+      await env.DB.prepare(`DELETE FROM media WHERE id = ?`).bind(m.id).run();
+    }
+    try {
+      await env.DB.prepare(`DELETE FROM messages_fts WHERE message_id = ?`).bind(messageId).run();
+    } catch {
+      // ignore
+    }
     await broadcast(env, msg.conversation_id, {
       type: "message_deleted",
       messageId,
-      forEveryone: false,
-      userId: auth.user.id,
+      forEveryone: true,
     });
-    return json({ ok: true, scope: "me" });
+    return json({ ok: true, scope: "everyone" });
   }
 
   const reactMatch = path.match(/^\/api\/messages\/([^/]+)\/reactions$/);

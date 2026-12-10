@@ -7,6 +7,7 @@ import {
   randomSaltHex,
   sessionSecret,
   sha256Hex,
+  userDto,
 } from "./utils";
 
 export async function hashPassword(password: string): Promise<{ hash: string; salt: string }> {
@@ -33,8 +34,11 @@ export async function hashToken(rawToken: string, env: Env): Promise<string> {
   return sha256Hex(`${sessionSecret(env)}:${rawToken}`);
 }
 
-export function publicUser(u: Pick<UserRow, "id" | "username">): PublicUser {
-  return { id: u.id, username: u.username };
+export async function publicUser(
+  env: Env,
+  u: Pick<UserRow, "id" | "username" | "nickname" | "avatar_key" | "avatar_updated_at">,
+): Promise<PublicUser> {
+  return userDto(env, u);
 }
 
 export interface AuthContext {
@@ -55,7 +59,8 @@ export async function requireAuth(request: Request, env: Env): Promise<AuthConte
   const tokenHash = await hashToken(raw, env);
   const row = await env.DB.prepare(
     `SELECT s.id AS session_id, s.user_id, s.token_hash, s.device_name, s.created_at AS session_created,
-            s.last_seen_at, s.expires_at, u.id AS uid, u.username
+            s.last_seen_at, s.expires_at, u.id AS uid, u.username,
+            u.nickname, u.avatar_key, u.avatar_updated_at
      FROM sessions s
      JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = ?`,
@@ -71,6 +76,9 @@ export async function requireAuth(request: Request, env: Env): Promise<AuthConte
       expires_at: number;
       uid: string;
       username: string;
+      nickname: string | null;
+      avatar_key: string | null;
+      avatar_updated_at: number | null;
     }>();
 
   if (!row) {
@@ -97,7 +105,13 @@ export async function requireAuth(request: Request, env: Env): Promise<AuthConte
   }
 
   return {
-    user: { id: row.uid, username: row.username },
+    user: await userDto(env, {
+      id: row.uid,
+      username: row.username,
+      nickname: row.nickname,
+      avatar_key: row.avatar_key,
+      avatar_updated_at: row.avatar_updated_at,
+    }),
     session: {
       id: row.session_id,
       user_id: row.user_id,
@@ -128,4 +142,14 @@ export async function createSession(
     .bind(id("ses"), userId, tokenHash, deviceName, t, t, expiresAt)
     .run();
   return { token, expiresAt };
+}
+
+export async function userIdForToken(env: Env, rawToken: string): Promise<string | null> {
+  const row = await env.DB.prepare(
+    `SELECT user_id, expires_at FROM sessions WHERE token_hash = ?`,
+  )
+    .bind(await hashToken(rawToken, env))
+    .first<{ user_id: string; expires_at: number }>();
+  if (!row || row.expires_at < now()) return null;
+  return row.user_id;
 }

@@ -3,7 +3,8 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Privchat</title>
+    <title>PrivChat</title>
+    <link id="favicon" rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
@@ -45,20 +46,29 @@
       <section id="shell" class="shell hidden">
         <aside class="sidebar">
           <div class="side-header">
-            <div>
-              <div class="brand" style="font-size: 1.1rem">Privchat</div>
-              <div class="who" id="me-name"></div>
+            <div class="me">
+              <button type="button" class="avatar avatar-sm avatar-btn" id="me-avatar" title="Profile photo">?</button>
+              <div>
+                <div class="brand" style="font-size: 1.1rem">PrivChat</div>
+                <div class="who" id="me-name"></div>
+              </div>
             </div>
-            <button class="icon-btn" id="logout-btn" title="Logout">⎋</button>
+            <div class="side-header-actions">
+              <button class="icon-btn hidden" id="admin-btn" title="Admin">▣</button>
+              <button class="icon-btn" id="account-btn" title="Account">⚙</button>
+              <button class="icon-btn" id="logout-btn" title="Logout">⎋</button>
+            </div>
           </div>
           <div class="side-tools">
             <input id="user-search" placeholder="Search users to add…" />
             <div class="tool-row">
               <button type="button" id="refresh-btn">Refresh</button>
               <button type="button" id="show-contacts-btn">Contacts</button>
+              <button type="button" id="crypto-btn">Market</button>
             </div>
           </div>
           <div class="list" id="sidebar-list"></div>
+          <div class="side-footer" id="auto-refresh-note">Auto refresh every 15 minutes</div>
         </aside>
 
         <main class="chat" id="chat">
@@ -88,7 +98,7 @@
                 📎
                 <input type="file" id="file-input" accept="image/jpeg,image/png,image/webp,image/gif" hidden />
               </label>
-              <textarea id="composer-input" rows="1" placeholder="Type a message"></textarea>
+              <textarea id="composer-input" rows="1" placeholder="Type a message (Enter to send, Shift+Enter for new line, paste images)"></textarea>
               <button class="send" type="submit" title="Send">➤</button>
             </form>
           </div>
@@ -96,6 +106,86 @@
       </section>
     </div>
     <div id="menu" class="menu hidden"></div>
+
+    <div id="admin-modal" class="modal hidden" role="dialog" aria-labelledby="admin-title" aria-modal="true">
+      <div class="modal-card modal-card-wide">
+        <div class="modal-header">
+          <h2 id="admin-title">Admin</h2>
+          <button class="icon-btn" id="admin-close" type="button" title="Close">✕</button>
+        </div>
+        <p class="modal-lead">Usage for this Privchat Worker</p>
+        <div id="admin-stats" class="admin-stats">Loading…</div>
+      </div>
+    </div>
+
+    <div id="account-modal" class="modal hidden" role="dialog" aria-labelledby="account-title" aria-modal="true">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 id="account-title">Account</h2>
+          <button class="icon-btn" id="account-close" type="button" title="Close">✕</button>
+        </div>
+        <form id="nickname-form" class="nickname-form">
+          <div class="field">
+            <label for="nickname-input">Nickname</label>
+            <input id="nickname-input" maxlength="32" autocomplete="nickname" />
+          </div>
+          <div class="nickname-row">
+            <span class="hint" id="account-username"></span>
+            <button class="small-btn" type="submit">Save nickname</button>
+          </div>
+          <div class="form-status" id="nickname-status"></div>
+        </form>
+        <div class="avatar-editor">
+          <div class="avatar avatar-lg" id="account-avatar">?</div>
+          <div class="avatar-actions">
+            <label class="small-btn avatar-upload">
+              Change photo
+              <input type="file" id="avatar-input" accept="image/jpeg,image/png,image/webp,image/gif" hidden />
+            </label>
+            <button type="button" class="small-btn hidden" id="avatar-remove">Remove</button>
+          </div>
+        </div>
+        <div class="form-status" id="avatar-status"></div>
+        <p class="modal-lead">Change your password. Other devices stay signed in.</p>
+        <form id="password-form">
+          <div class="field">
+            <label for="pw-current">Current password</label>
+            <input
+              id="pw-current"
+              name="currentPassword"
+              type="password"
+              autocomplete="current-password"
+              required
+            />
+          </div>
+          <div class="field">
+            <label for="pw-new">New password</label>
+            <input
+              id="pw-new"
+              name="newPassword"
+              type="password"
+              autocomplete="new-password"
+              required
+              minlength="8"
+            />
+          </div>
+          <div class="field">
+            <label for="pw-confirm">Confirm new password</label>
+            <input
+              id="pw-confirm"
+              name="confirmPassword"
+              type="password"
+              autocomplete="new-password"
+              required
+              minlength="8"
+            />
+          </div>
+          <button class="primary" type="submit" id="password-submit">Update password</button>
+          <div class="form-status" id="password-status"></div>
+        </form>
+      </div>
+    </div>
+
     <script src="/app.js" type="module"></script>
   </body>
 </html>
