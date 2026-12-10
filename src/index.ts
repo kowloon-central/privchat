@@ -14,6 +14,25 @@ import { error, json } from "./utils";
 
 export { ChatRoom };
 
+const CANONICAL_ORIGIN = "https://kowloonpriv.com";
+
+/** True when the request hit the default workers.dev hostname (not the custom domain). */
+function isWorkersDevHost(host: string): boolean {
+  const h = host.split(":")[0].toLowerCase();
+  return h === "privchat.patricklau-wc.workers.dev" || h.endsWith(".workers.dev");
+}
+
+/** Redirect browser/API traffic from workers.dev → kowloonpriv.com (same path + query). */
+function redirectToCanonical(request: Request, url: URL): Response | null {
+  const host = request.headers.get("Host") || url.host;
+  if (!isWorkersDevHost(host)) return null;
+  // WebSocket upgrades cannot follow HTTP redirects; keep serving /ws on workers.dev.
+  if (url.pathname === "/ws" || url.pathname.startsWith("/ws/")) return null;
+  const target = new URL(url.pathname + url.search, CANONICAL_ORIGIN);
+  const status = request.method === "GET" || request.method === "HEAD" ? 301 : 308;
+  return Response.redirect(target.toString(), status);
+}
+
 
 function corsHeaders(request: Request): HeadersInit {
   const origin = request.headers.get("Origin") || "*";
@@ -52,6 +71,9 @@ export default {
 
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+
+    const redirected = redirectToCanonical(request, url);
+    if (redirected) return redirected;
 
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: corsHeaders(request) });
