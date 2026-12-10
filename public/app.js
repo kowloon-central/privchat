@@ -309,6 +309,14 @@ function fmtUsd(n) {
   }).format(n);
 }
 
+function fmtIndexLevel(n) {
+  if (n == null) return "–";
+  return new Intl.NumberFormat("en-US", {
+    maximumFractionDigits: n >= 1000 ? 2 : 2,
+    minimumFractionDigits: 2,
+  }).format(n);
+}
+
 function fmtCompactUsd(n) {
   if (n == null) return "–";
   return new Intl.NumberFormat("en-US", {
@@ -322,14 +330,43 @@ function fmtCompactUsd(n) {
 function renderCrypto(list) {
   const c = state.crypto;
   if (!c.data && c.loading) {
-    list.innerHTML = `<div class="crypto-note">Loading prices…</div>`;
+    list.innerHTML = `<div class="crypto-note">Loading market data…</div>`;
     return;
   }
   if (!c.data) {
-    list.innerHTML = `<div class="crypto-note err">${escapeHtml(c.error || "Prices unavailable")}</div>`;
+    list.innerHTML = `<div class="crypto-note err">${escapeHtml(c.error || "Market data unavailable")}</div>`;
     return;
   }
-  const rows = c.data.coins
+
+  const indexes = c.data.indexes || [];
+  const indexRows = indexes
+    .map((idx) => {
+      const ch = idx.changePct;
+      const cls = ch == null ? "" : ch >= 0 ? "up" : "down";
+      const chTxt = ch == null ? "–" : `${ch >= 0 ? "+" : ""}${ch.toFixed(2)}%`;
+      const cur = idx.currency ? ` · ${escapeHtml(idx.currency)}` : "";
+      return `
+        <div class="crypto-row index-row">
+          <div class="crypto-rank">◆</div>
+          <div class="crypto-icon index-badge">${escapeHtml((idx.symbol || "?").slice(0, 3))}</div>
+          <div class="crypto-meta">
+            <div class="crypto-name">${escapeHtml(idx.name)}</div>
+            <div class="crypto-sub">${escapeHtml(idx.symbol)}${cur}</div>
+          </div>
+          <div class="crypto-price">
+            <div class="crypto-usd">${fmtIndexLevel(idx.level)}</div>
+            <div class="crypto-change ${cls}">${chTxt}</div>
+          </div>
+        </div>`;
+    })
+    .join("");
+  const indexSection = indexes.length
+    ? `<div class="section-title">Indexes</div>${indexRows}`
+    : c.data.indexesError
+      ? `<div class="section-title">Indexes</div><div class="crypto-note err">${escapeHtml(c.data.indexesError)}</div>`
+      : "";
+
+  const rows = (c.data.coins || [])
     .map((coin) => {
       const ch = coin.change24hPct;
       const cls = ch == null ? "" : ch >= 0 ? "up" : "down";
@@ -358,16 +395,18 @@ function renderCrypto(list) {
     (sameDay ? "" : at.toLocaleDateString([], { month: "short", day: "numeric" }) + " ") +
     at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   const mins = Math.max(0, Math.round((Date.now() - c.data.fetchedAt) / 60000));
-  const interval = c.data.refreshIntervalMinutes || 15;
+  const interval = c.data.refreshIntervalMinutes || 60;
+  const idxSrc = c.data.indexesSource ? ` · indexes: ${escapeHtml(c.data.indexesSource)}` : "";
   const warn = c.error
     ? `<div class="crypto-note err">${escapeHtml(c.error)}</div>`
     : c.data.stale
       ? `<div class="crypto-note err">Feed looks delayed (expected every ~${interval} min). Showing last good data.</div>`
       : "";
   list.innerHTML = `
-    <div class="section-title">Top 20 by market cap (USD)</div>
+    ${indexSection}
+    <div class="section-title">Crypto (USD)</div>
     ${rows}
-    <div class="crypto-note">Last updated <b>${when}</b> (${mins} min ago) · refreshes every ~${interval} min · source: ${escapeHtml(c.data.source || "CoinGecko")}, served by PrivChat</div>
+    <div class="crypto-note">Last updated <b>${when}</b> (${mins} min ago) · refreshes every ~${interval} min · crypto: ${escapeHtml(c.data.source || "—")}${idxSrc}, served by PrivChat</div>
     ${warn}`;
 }
 

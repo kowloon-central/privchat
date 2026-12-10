@@ -20,6 +20,8 @@ const STALE_AFTER_MS = 3 * CRYPTO_CACHE_TTL_MS;
 const FAILED_RETRY_GAP_MS = 15 * 1000;
 const CACHE_KEY = "crypto-top20";
 const STATUS_KEY = "crypto-status";
+const INDEX_CACHE_KEY = "market-indexes";
+const INDEX_STATUS_KEY = "market-indexes-status";
 const ICON_PREFIX = "crypto-icons/";
 const MAX_ICON_BYTES = 200 * 1024;
 
@@ -288,6 +290,112 @@ async function fetchTop20(env: Env): Promise<CryptoPayload> {
   throw new Error(failures.join(" | "));
 }
 
+
+export interface MarketIndex {
+  id: string;
+  name: string;
+  symbol: string;
+  level: number | null;
+  changePct: number | null;
+  previousClose: number | null;
+  currency: string | null;
+  source: string;
+}
+
+interface IndexPayload {
+  indexes: MarketIndex[];
+  fetchedAt: number;
+  source: string;
+}
+
+const YAHOO_INDEXES: Array<{ id: string; name: string; symbol: string; yahoo: string }> = [
+  { id: "hsi", name: "Hang Seng Index", symbol: "HSI", yahoo: "^HSI" },
+  { id: "spx", name: "S&P 500", symbol: "SPX", yahoo: "^GSPC" },
+];
+
+async function fetchYahooIndex(meta: (typeof YAHOO_INDEXES)[number]): Promise<MarketIndex> {
+  const url =
+    `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(meta.yahoo)}` +
+    `?interval=1d&range=5d`;
+  const res = await fetch(url, {
+    headers: {
+      accept: "application/json",
+      "user-agent": "privchat-worker/1.0",
+    },
+  });
+  if (!res.ok) throw new Error(`Yahoo ${meta.symbol} HTTP ${res.status}`);
+  const body = (await res.json()) as {
+    chart?: {
+      result?: Array<{
+        meta?: {
+          regularMarketPrice?: number;
+          chartPreviousClose?: number;
+          previousClose?: number;
+          currency?: string;
+        };
+      }>;
+      error?: { description?: string };
+    };
+  };
+  const metaRow = body.chart?.result?.[0]?.meta;
+  if (!metaRow?.regularMarketPrice) {
+    throw new Error(body.chart?.error?.description || `Yahoo ${meta.symbol} missing price`);
+  }
+  const level = num(metaRow.regularMarketPrice);
+  const previousClose = num(metaRow.chartPreviousClose ?? metaRow.previousClose);
+  const changePct =
+    level != null && previousClose != null && previousClose !== 0
+      ? ((level - previousClose) / previousClose) * 100
+      : null;
+  return {
+    id: meta.id,
+    name: meta.name,
+    symbol: meta.symbol,
+    level,
+    changePct,
+    previousClose,
+    currency: metaRow.currency || null,
+    source: "Yahoo Finance",
+  };
+}
+
+export async function refreshMarketIndexes(
+  env: Env,
+  trigger: string,
+): Promise<{ ok: boolean; source?: string; error?: string }> {
+  const attemptAt = Date.now();
+  try {
+    const indexes = await Promise.all(YAHOO_INDEXES.map(fetchYahooIndex));
+    const payload: IndexPayload = {
+      indexes,
+      fetchedAt: Date.now(),
+      source: "Yahoo Finance",
+    };
+    await writeRow(env, INDEX_CACHE_KEY, payload, payload.fetchedAt);
+    await writeRow(
+      env,
+      INDEX_STATUS_KEY,
+      { lastAttemptAt: attemptAt, lastError: null, lastSource: payload.source } satisfies CryptoStatus,
+      attemptAt,
+    );
+    console.log(
+      "[market-indexes] refreshed",
+      JSON.stringify({ trigger, source: payload.source, n: indexes.length }),
+    );
+    return { ok: true, source: payload.source };
+  } catch (err) {
+    const message = String(err).slice(0, 800);
+    console.error("[market-indexes] refresh failed", trigger, message);
+    await writeRow(
+      env,
+      INDEX_STATUS_KEY,
+      { lastAttemptAt: attemptAt, lastError: message, lastSource: "Yahoo Finance" } satisfies CryptoStatus,
+      attemptAt,
+    ).catch(() => undefined);
+    return { ok: false, error: message };
+  }
+}
+
 /** Pull prices into D1 (+ optional icon mirror). Called on-demand when cache is older than 1h. */
 export async function refreshCryptoPrices(
   env: Env,
@@ -374,9 +482,29 @@ export async function handleCryptoRoutes(
     image: c.image?.startsWith("/api/crypto/icon/") ? c.image : null,
   }));
 
+  let indexCached = await readRow<IndexPayload>(env, INDEX_CACHE_KEY).catch(() => null);
+  let indexStatus = await readRow<CryptoStatus>(env, INDEX_STATUS_KEY).catch(() => null);
+  const indexAge = indexCached ? Date.now() - indexCached.value.fetchedAt : Infinity;
+  const indexNeedsRefresh = !indexCached || indexAge >= CRYPTO_CACHE_TTL_MS;
+  const allowIndexRefresh =
+    indexNeedsRefresh &&
+    (!indexStatus ||
+      !indexStatus.value.lastError ||
+      Date.now() - indexStatus.value.lastAttemptAt > FAILED_RETRY_GAP_MS ||
+      !indexCached);
+  if (allowIndexRefresh) {
+    await refreshMarketIndexes(env, indexCached ? "on-demand:stale" : "on-demand:empty");
+    indexCached = await readRow<IndexPayload>(env, INDEX_CACHE_KEY).catch(() => null);
+    indexStatus = await readRow<CryptoStatus>(env, INDEX_STATUS_KEY).catch(() => null);
+  }
+
   return json({
     ...cached.value,
     coins,
+    indexes: indexCached?.value.indexes || [],
+    indexesSource: indexCached?.value.source || null,
+    indexesFetchedAt: indexCached?.value.fetchedAt || null,
+    indexesError: indexStatus?.value.lastError || null,
     refreshIntervalMinutes: CRYPTO_REFRESH_MINUTES,
     stale: Date.now() - cached.value.fetchedAt > STALE_AFTER_MS,
     lastAttemptAt: status?.value.lastAttemptAt ?? null,
